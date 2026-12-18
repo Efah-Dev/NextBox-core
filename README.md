@@ -177,6 +177,43 @@ the sing-box project: please do not report problems with it there.
   there: ICMP (`_icmp`), and the client random prefix and key of TrustTunnel's
   rules.
 
+- Endpoint `masque-client`, option `cloudflare`: Cloudflare WARP over MASQUE.
+  sing-box's MASQUE client is CONNECT-IP as the RFC has it; WARP's differs in
+  a few places, and `cloudflare` fills them in (`protocol/masque/cloudflare.go`,
+  after the open clients written against WARP, usque and mihomo): the device
+  shows a certificate made from the key that was enrolled for it, the
+  endpoint is taken for the key the registration named and nothing else, the
+  request is for `cf-connect-ip` at `cloudflareaccess.com`, and over HTTP/3
+  the tunnel is opened although the server does not announce Extended
+  CONNECT. **Not yet run with a registered device**: checked against a
+  stand-in endpoint, and against Cloudflare's own as far as that goes without
+  one (the endpoint for HTTP/2 shows the expected key and turns away a key
+  that was never enrolled).
+
+  ```json
+  {
+    "type": "masque-client",
+    "server": "162.159.198.1",
+    "server_port": 443,
+    "cloudflare": {
+      "private_key": "",
+      "public_key": ""
+    },
+    "address": ["172.16.0.2/32", "2606:4700:110:8a36:df92:102a:9602:fa18/128"]
+  }
+  ```
+
+  `private_key` is the device's ECDSA P-256 key and `public_key` the
+  endpoint's, as the registration gives them (Base64 of the DER, or PEM).
+  `address` is needed: the addresses of the registration. What the
+  configuration leaves out is set for WARP: `tls` (server name
+  `consumer-masque.cloudflareclient.com`, the endpoint's key pinned),
+  `protocol`, `path`, the `Host` header. `version` is `3` (default, without
+  falling back) or `2`; with `2` the request is an ordinary CONNECT
+  (`http2_connect_mode: plain`) with capsules without a context ID, and
+  Cloudflare serves it at another address (`162.159.198.2`). The device
+  certificate is made anew for each handshake and needs the Go TLS engine.
+
 Later changes are added to this list as they are made.
 
 ## Documentation

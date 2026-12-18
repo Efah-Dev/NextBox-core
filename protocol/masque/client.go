@@ -69,6 +69,14 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 	if options.MTU == 0 {
 		options.MTU = masque.DefaultMTU
 	}
+	var cloudflare *cloudflareProfile
+	if options.Cloudflare != nil {
+		var cloudflareErr error
+		cloudflare, cloudflareErr = applyCloudflare(&options)
+		if cloudflareErr != nil {
+			return nil, cloudflareErr
+		}
+	}
 	version := options.ResolvedVersion()
 	http2Options := options.HTTP2Options
 	if version == 3 {
@@ -107,7 +115,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 			}
 		}
 	}
-	httpClient, err := http.NewClientWithTLS(ctx, logger, outboundDialer, options.ServerOptions, common.PtrValueOrDefault(options.TLS), options.DomainResolver, http.ClientOptions{
+	httpClient, err := http.NewClientWithTLS(ctx, logger, outboundDialer, options.ServerOptions, common.PtrValueOrDefault(options.TLS), options.DomainResolver, cloudflare.clientOptions(http.ClientOptions{
 		Authority:              authority,
 		Username:               options.Username,
 		Password:               options.Password,
@@ -116,7 +124,7 @@ func NewClientEndpoint(ctx context.Context, router adapter.Router, logger log.Co
 		DisableVersionFallback: options.DisableVersionFallback,
 		HTTP2Options:           http2Options,
 		HTTP3Options:           options.HTTP3Options,
-	})
+	}))
 	if err != nil {
 		return nil, err
 	}

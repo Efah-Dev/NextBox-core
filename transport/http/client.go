@@ -49,6 +49,15 @@ type ClientOptions struct {
 	DisableVersionFallback bool
 	HTTP2Options           option.HTTP2Options
 	HTTP3Options           option.QUICOptions
+	// NextBox-core, for servers that do not keep to the letter (Cloudflare WARP):
+	// TLSSetup is called with the TLS configuration made from the options, before any use of it.
+	TLSSetup func(config aTLS.Config) error
+	// HTTP3LaxExtendedConnect opens a tunnel also when the server has not announced Extended CONNECT.
+	HTTP3LaxExtendedConnect bool
+	// HTTP3AdditionalSettings are sent with the HTTP/3 SETTINGS.
+	HTTP3AdditionalSettings map[uint64]uint64
+	// QUICConnectionIDLength is the length of the client's connection IDs, 0 for the default.
+	QUICConnectionIDLength int
 }
 
 type http3Client interface {
@@ -108,6 +117,12 @@ func NewClientWithTLS(ctx context.Context, logger logger.ContextLogger, outbound
 	})
 	if err != nil {
 		return nil, err
+	}
+	if options.TLSSetup != nil && baseTLSConfig != nil {
+		err = options.TLSSetup(baseTLSConfig)
+		if err != nil {
+			return nil, err
+		}
 	}
 	options.Dialer = outboundDialer
 	if baseTLSConfig != nil {

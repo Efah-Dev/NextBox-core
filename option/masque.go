@@ -39,6 +39,7 @@ type _MASQUEClientEndpointOptions struct {
 	AdvertiseRoutes         []netip.Prefix                   `json:"advertise_routes,omitempty"`
 	UDPTimeout              badoption.Duration               `json:"udp_timeout,omitempty"`
 	OnDemand                bool                             `json:"on_demand,omitempty"`
+	Cloudflare              *MASQUECloudflareOptions         `json:"cloudflare,omitempty"`
 	HTTP2Options            HTTP2Options                     `json:"-"`
 	HTTP3Options            QUICOptions                      `json:"-"`
 }

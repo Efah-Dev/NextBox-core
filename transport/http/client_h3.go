@@ -36,11 +36,14 @@ type http3ClientImpl struct {
 	authorization string
 	quicConfig    *quic.Config
 	allowFallback bool
-	transport     *http3.Transport
-	closeIdle     *atomic.Bool
-	access        sync.Mutex
-	conn          *http3Conn
-	dial          *dialOffer
+	// NextBox-core: see ClientOptions
+	laxExtendedConnect bool
+	connectionIDLength int
+	transport          *http3.Transport
+	closeIdle          *atomic.Bool
+	access             sync.Mutex
+	conn               *http3Conn
+	dial               *dialOffer
 }
 
 type http3Conn struct {
@@ -70,16 +73,18 @@ func newHTTP3Client(options ClientOptions, authorization string, closeIdle *atom
 		headers.Del("Host")
 	}
 	return &http3ClientImpl{
-		dialer:        dialer,
-		tlsConfig:     options.TLSConfig,
-		server:        options.Server,
-		authority:     authority,
-		headers:       headers,
-		authorization: authorization,
-		quicConfig:    quicConfig,
-		allowFallback: !options.DisableVersionFallback,
-		transport:     &http3.Transport{EnableDatagrams: true, DisableCompression: true},
-		closeIdle:     closeIdle,
+		dialer:             dialer,
+		tlsConfig:          options.TLSConfig,
+		server:             options.Server,
+		authority:          authority,
+		headers:            headers,
+		authorization:      authorization,
+		quicConfig:         quicConfig,
+		allowFallback:      !options.DisableVersionFallback,
+		laxExtendedConnect: options.HTTP3LaxExtendedConnect,
+		connectionIDLength: options.QUICConnectionIDLength,
+		transport:          &http3.Transport{EnableDatagrams: true, DisableCompression: true, AdditionalSettings: options.HTTP3AdditionalSettings},
+		closeIdle:          closeIdle,
 	}, nil
 }
 
@@ -121,7 +126,11 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
 	var quicConn *quic.Conn
 	rawConn, err := c.dialer.DialContext(adapter.ContextForMultiplexSession(dialCtx), N.NetworkUDP, c.server)
 	if err == nil {
-		quicConn, err = qtls.DialEarly(dialCtx, rawConn, c.tlsConfig, c.quicConfig, nil)
+		if c.connectionIDLength > 0 {
+			quicConn, err = c.dialWithConnectionID(dialCtx, rawConn)
+		} else {
+			quicConn, err = qtls.DialEarly(dialCtx, rawConn, c.tlsConfig, c.quicConfig, nil)
+		}
 		if err != nil {
 			rawConn.Close()
 		} else {
@@ -153,6 +162,30 @@ func (c *http3ClientImpl) dialConn(ctx context.Context, offer *dialOffer) (*http
 	return c.conn, nil
 }
 
+// dialWithConnectionID is qtls.DialEarly with connection IDs of a set length
+// (NextBox-core): a QUIC client's are empty unless it says otherwise, and
+// Cloudflare's WARP endpoints now and then end such a connection with
+// PROTOCOL_VIOLATION.
+func (c *http3ClientImpl) dialWithConnectionID(ctx context.Context, rawConn net.Conn) (*quic.Conn, error) {
+	tlsConfig, err := c.tlsConfig.STDConfig()
+	if err != nil {
+		return nil, err
+	}
+	quicConfig := c.quicConfig
+	if timeout := c.tlsConfig.HandshakeTimeout(); timeout > 0 && quicConfig.HandshakeIdleTimeout == 0 {
+		quicConfig = quicConfig.Clone()
+		quicConfig.HandshakeIdleTimeout = timeout
+	}
+	transport := &quic.Transport{Conn: quic.WrapConnected(rawConn), ConnectionIDLength: c.connectionIDLength}
+	transport.SetSingleUse(true)
+	quicConn, err := transport.DialEarly(ctx, rawConn.RemoteAddr(), tlsConfig, quicConfig)
+	if err != nil {
+		_ = transport.Close()
+		return nil, qtls.WrapError(err)
+	}
+	return quicConn, nil
+}
+
 func (c *http3ClientImpl) release(conn *http3Conn, keepSession bool) {
 	c.access.Lock()
 	defer c.access.Unlock()
@@ -174,7 +207,7 @@ func (c *http3ClientImpl) openRequestStream(ctx context.Context, extendedConnect
 		if extendedConnect {
 			select {
 			case <-conn.ReceivedSettings():
-				if !conn.Settings().EnableExtendedConnect {
+				if !conn.Settings().EnableExtendedConnect && !c.laxExtendedConnect {
 					err = errHTTP3ExtendedConnectUnsupported
 				}
 			case <-conn.Context().Done():
