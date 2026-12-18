@@ -85,10 +85,13 @@ func (c *streamConn) CloseWrite() error {
 
 func (c *streamConn) Close() error {
 	c.Stream.CancelRead(0)
-	err := c.Stream.Close()
-	// quic-go's Close does not end a Write that waits for flow control, a
-	// write deadline in the past does; what is buffered still goes out.
+	// quic-go's Close must not run while a Write does, and does not end a
+	// Write that waits for flow control; a write deadline in the past does.
+	// What is buffered still goes out.
 	c.Stream.SetWriteDeadline(time.Now())
+	c.writeAccess.Lock()
+	err := c.Stream.Close()
+	c.writeAccess.Unlock()
 	c.closeOnce.Do(func() { c.parent.release(c.keepSession) })
 	return err
 }
@@ -225,8 +228,10 @@ func (c *packetConn) FrontHeadroom() int {
 
 func (c *packetConn) Close() error {
 	c.Stream.CancelRead(0)
-	err := c.Stream.Close()
 	c.Stream.SetWriteDeadline(time.Now())
+	c.writeAccess.Lock()
+	err := c.Stream.Close()
+	c.writeAccess.Unlock()
 	c.closeOnce.Do(func() { c.parent.release(c.keepSession) })
 	return err
 }
