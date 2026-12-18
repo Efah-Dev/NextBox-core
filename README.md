@@ -182,13 +182,21 @@ the sing-box project: please do not report problems with it there.
   a few places, and `cloudflare` fills them in (`protocol/masque/cloudflare.go`,
   after the open clients written against WARP, usque and mihomo): the device
   shows a certificate made from the key that was enrolled for it, the
-  endpoint is taken for the key the registration named and nothing else, the
   request is for `cf-connect-ip` at `cloudflareaccess.com`, and over HTTP/3
   the tunnel is opened although the server does not announce Extended
-  CONNECT. **Not yet run with a registered device**: checked against a
-  stand-in endpoint, and against Cloudflare's own as far as that goes without
-  one (the endpoint for HTTP/2 shows the expected key and turns away a key
-  that was never enrolled).
+  CONNECT. The endpoint is taken for the key the registration named, or else
+  for a certificate that is good for the server name in the usual way:
+  Cloudflare's servers show one or the other. A good part of the connections
+  to Cloudflare's addresses reach servers that do not serve MASQUE (they
+  answer `400 Bad Request`), so a failed attempt drops the connection and is
+  repeated soon, and connections asked for meanwhile wait for the tunnel.
+
+  Run with a registered device over HTTP/2 (December 2026): Cloudflare
+  reports `warp=on`, a 20 MB download arrives whole, IPv6 and UDP work, the
+  tunnel still carries after minutes of idling, and a key that was never
+  enrolled is turned away. **Over HTTP/3 it has not been run**: the machine
+  it is developed on lets no QUIC out. The package's tests use a stand-in
+  endpoint.
 
   ```json
   {

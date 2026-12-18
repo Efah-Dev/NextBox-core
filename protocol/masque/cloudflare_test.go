@@ -8,8 +8,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/base64"
 	"encoding/pem"
 	"errors"
@@ -204,7 +206,7 @@ func TestCloudflareTunnel(t *testing.T) {
 	// an endpoint that is not the one the registration named
 	strangerKey, _ := warpKey(t)
 	_, err = warpTunnel(t, ctx, warpOptions(server, devicePrivate, warpPublic(t, strangerKey)))
-	if err == nil || !strings.Contains(err.Error(), "unrecognized peer certificate") {
+	if err == nil || !strings.Contains(err.Error(), "neither the key of the registration") {
 		t.Errorf("an endpoint with another key: %v", err)
 	}
 }
@@ -221,7 +223,7 @@ func TestCloudflareDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !profile.http3 || options.Version != 3 || !options.DisableVersionFallback || options.Protocol != "cf-connect-ip" || options.Path != "/" ||
-		options.TLS.ServerName != "consumer-masque.cloudflareclient.com" || len(options.TLS.CertificatePublicKeySHA256) != 1 || options.TLS.Insecure ||
+		options.TLS.ServerName != "consumer-masque.cloudflareclient.com" || len(profile.endpointKey) != 32 || len(options.TLS.CertificatePublicKeySHA256) != 0 || options.TLS.Insecure ||
 		options.HTTP2ConnectMode != "" || options.CapsuleIncludeContextID != nil || len(options.Headers) != 1 {
 		t.Errorf("HTTP/3: %+v, TLS %+v", options, *options.TLS)
 	}
@@ -253,10 +255,10 @@ func TestCloudflareDefaults(t *testing.T) {
 	options.TLS = &option.OutboundTLSOptions{ServerName: "masque.example.com", Insecure: true}
 	options.Protocol, options.Path = "connect-ip", "/ip"
 	options.Headers = badoption.HTTPHeader{"host": {"other.example.com"}}
-	if _, err = applyCloudflare(&options); err != nil {
+	if profile, err = applyCloudflare(&options); err != nil {
 		t.Fatal(err)
 	}
-	if options.TLS.ServerName != "masque.example.com" || len(options.TLS.CertificatePublicKeySHA256) != 0 || options.Protocol != "connect-ip" || options.Path != "/ip" ||
+	if options.TLS.ServerName != "masque.example.com" || profile.endpointKey != nil || options.Protocol != "connect-ip" || options.Path != "/ip" ||
 		len(options.Headers) != 1 || options.Headers.Build().Get("Host") != "other.example.com" {
 		t.Errorf("own values: %+v, TLS %+v", options, *options.TLS)
 	}
@@ -287,6 +289,55 @@ func TestCloudflareDefaults(t *testing.T) {
 		if _, err = applyCloudflare(&options); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
+	}
+}
+
+// The endpoint is taken for the registration's key, or for a certificate that
+// is good for the server name: Cloudflare's servers show one or the other.
+func TestCloudflareVerifyEndpoint(t *testing.T) {
+	endpointKey, _ := warpKey(t)
+	endpointDER, _ := x509.MarshalPKIXPublicKey(&endpointKey.PublicKey)
+	pin := sha256.Sum256(endpointDER)
+	profile := &cloudflareProfile{endpointKey: pin[:]}
+	now := time.Now()
+	make := func(template *x509.Certificate, key *ecdsa.PrivateKey, parent *x509.Certificate, parentKey *ecdsa.PrivateKey) *x509.Certificate {
+		template.SerialNumber = big.NewInt(now.UnixNano())
+		template.NotBefore, template.NotAfter = now.Add(-time.Hour), now.Add(time.Hour)
+		if parent == nil {
+			parent, parentKey = template, key
+		}
+		der, err := x509.CreateCertificate(rand.Reader, template, parent, &key.PublicKey, parentKey)
+		if err != nil {
+			t.Fatal(err)
+		}
+		certificate, _ := x509.ParseCertificate(der)
+		return certificate
+	}
+	rootKey, _ := warpKey(t)
+	root := make(&x509.Certificate{Subject: pkix.Name{CommonName: "Test Root"}, IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign}, rootKey, nil, nil)
+	roots := x509.NewCertPool()
+	roots.AddCert(root)
+	otherKey, _ := warpKey(t)
+	const name = "consumer-masque.cloudflareclient.com"
+	leaf := func(names ...string) *x509.Certificate {
+		return make(&x509.Certificate{Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}, otherKey, root, rootKey)
+	}
+	for what, c := range map[string]struct {
+		certificate *x509.Certificate
+		good        bool
+	}{
+		"the registration's key, signed by nobody known": {make(&x509.Certificate{Subject: pkix.Name{CommonName: "masque.cloudflareclient.com"}}, endpointKey, nil, nil), true},
+		"another key, a certificate for the name":        {leaf("*.cloudflareclient.com", "cloudflareclient.com"), true},
+		"another key, a certificate for another name":    {leaf("*.example.com"), false},
+		"another key, signed by nobody known":            {make(&x509.Certificate{Subject: pkix.Name{CommonName: name}, DNSNames: []string{name}}, otherKey, nil, nil), false},
+	} {
+		err := profile.verifyEndpoint(tls.ConnectionState{ServerName: name, PeerCertificates: []*x509.Certificate{c.certificate}}, roots, time.Now)
+		if (err == nil) != c.good {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	if profile.verifyEndpoint(tls.ConnectionState{ServerName: name}, roots, time.Now) == nil {
+		t.Error("no certificate: accepted")
 	}
 }
 

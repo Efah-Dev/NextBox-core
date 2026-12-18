@@ -44,9 +44,18 @@ type ClientOptions struct {
 	Address              []netip.Prefix
 	AdvertiseRoutes      []netip.Prefix
 	Handler              ClientHandler
+	// ReconnectBackoff is the first pause before a connection that failed is
+	// tried again, doubled each time; a second when zero (NextBox-core).
+	ReconnectBackoff time.Duration
+	// RedialOnFailure drops the HTTP connection when the tunnel could not be
+	// opened on it, so that the next attempt dials anew and may reach
+	// another server behind the same address (NextBox-core).
+	RedialOnFailure bool
 }
 
 type Client struct {
+	redialOnFailure      bool
+	backoffInitial       time.Duration
 	ctx                  context.Context
 	cancel               context.CancelFunc
 	logger               logger.ContextLogger
@@ -90,7 +99,13 @@ func NewClient(options ClientOptions) (*Client, error) {
 		return nil, E.Cause(err, "build advertised routes")
 	}
 	ctx, cancel := context.WithCancel(options.Context)
+	backoffInitial := options.ReconnectBackoff
+	if backoffInitial <= 0 {
+		backoffInitial = reconnectBackoffInitial
+	}
 	return &Client{
+		redialOnFailure:      options.RedialOnFailure,
+		backoffInitial:       backoffInitial,
 		ctx:                  ctx,
 		cancel:               cancel,
 		logger:               options.Logger,
@@ -124,7 +139,7 @@ func (c *Client) notifyStateLocked() {
 
 func (c *Client) loop() {
 	defer close(c.loopDone)
-	backoff := reconnectBackoffInitial
+	backoff := c.backoffInitial
 	for {
 		c.access.Lock()
 		suspended := c.suspended
@@ -155,14 +170,14 @@ func (c *Client) loop() {
 		stateUpdated = c.stateUpdated
 		c.access.Unlock()
 		if interrupted {
-			backoff = reconnectBackoffInitial
+			backoff = c.backoffInitial
 			continue
 		}
 		if err != nil {
 			c.logger.Error(E.Cause(err, "connection closed"))
 		}
 		if established {
-			backoff = reconnectBackoffInitial
+			backoff = c.backoffInitial
 		}
 		timer := time.NewTimer(backoff)
 		select {
@@ -182,6 +197,9 @@ func (c *Client) connect() (bool, error) {
 	stream, err := c.httpClient.OpenTunnel(dialCtx, c.request)
 	cancelDial()
 	if err != nil {
+		if c.redialOnFailure {
+			c.httpClient.ResetConnections()
+		}
 		return false, err
 	}
 	current := &clientSession{client: c}

@@ -1,6 +1,7 @@
 package masque
 
 import (
+	"bytes"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -28,9 +29,12 @@ import (
 //
 //   - the device is told apart by a client certificate: any certificate, signed by itself,
 //     made with the key that was enrolled when the device was registered;
-//   - the endpoint's certificate is not one a browser would take: the client checks that it
-//     carries the key the registration named, and nothing else. The server name sent is
-//     Cloudflare's, not the endpoint's;
+//   - the endpoint's certificate is, on some of Cloudflare's servers, not one a browser would
+//     take: it is signed by a root of Cloudflare's own and carries the key the registration
+//     named. Other servers at the same address show an ordinary certificate for
+//     *.cloudflareclient.com (seen from December 2026 on, about every other handshake). So the
+//     endpoint is taken for the registration's key, or else for a certificate that is good
+//     for the server name in the usual way;
 //   - the request is for "cf-connect-ip" at cloudflareaccess.com, and over HTTP/3 the server
 //     takes it without having announced Extended CONNECT;
 //   - over HTTP/2 it is an ordinary CONNECT with the protocol in a header of its own, and
@@ -55,6 +59,9 @@ const (
 type cloudflareProfile struct {
 	privateKey *ecdsa.PrivateKey
 	http3      bool
+	// endpointKey is the SHA-256 of the endpoint's public key, nil when the
+	// configuration says itself how the server is to be verified
+	endpointKey []byte
 }
 
 func decodeKeyMaterial(content string, what string) ([]byte, error) {
@@ -136,9 +143,10 @@ func applyCloudflare(options *option.MASQUEClientEndpointOptions) (*cloudflarePr
 	if tlsOptions.ServerName == "" && !tlsOptions.DisableSNI {
 		tlsOptions.ServerName = cloudflareServerName
 	}
-	if !tlsOptions.Insecure && len(tlsOptions.CertificateSHA256) == 0 && len(tlsOptions.CertificatePublicKeySHA256) == 0 {
+	if !tlsOptions.Insecure && len(tlsOptions.CertificateSHA256) == 0 && len(tlsOptions.CertificatePublicKeySHA256) == 0 &&
+		len(tlsOptions.Certificate) == 0 && tlsOptions.CertificatePath == "" {
 		pin := sha256.Sum256(publicDER)
-		tlsOptions.CertificatePublicKeySHA256 = [][]byte{pin[:]}
+		profile.endpointKey = pin[:]
 	}
 	if len(tlsOptions.ALPN) == 0 && !profile.http3 {
 		tlsOptions.ALPN = []string{"h2"}
@@ -188,6 +196,13 @@ func (p *cloudflareProfile) clientOptions(options transportHTTP.ClientOptions) t
 			return E.Cause(err, "cloudflare: the device certificate needs the Go TLS engine")
 		}
 		stdConfig.GetClientCertificate = p.clientCertificate
+		if p.endpointKey != nil {
+			roots, timeFunc := stdConfig.RootCAs, stdConfig.Time
+			stdConfig.InsecureSkipVerify = true
+			stdConfig.VerifyConnection = func(state tls.ConnectionState) error {
+				return p.verifyEndpoint(state, roots, timeFunc)
+			}
+		}
 		return nil
 	}
 	if p.http3 {
@@ -196,6 +211,57 @@ func (p *cloudflareProfile) clientOptions(options transportHTTP.ClientOptions) t
 		options.QUICConnectionIDLength = cloudflareConnectionIDLength
 	}
 	return options
+}
+
+// At Cloudflare's addresses a good part of the connections (four in ten,
+// December 2026) reach servers that show an ordinary certificate and answer
+// the request with "400 Bad Request": they do not serve MASQUE. The next
+// connection may well reach one that does, so after a failure the connection
+// is dropped (asking again on the same one reaches the same server), a new
+// one is tried soon, and what waits for the tunnel waits through a few such
+// attempts.
+func (p *cloudflareProfile) reconnectBackoff() time.Duration {
+	if p == nil {
+		return 0
+	}
+	return 100 * time.Millisecond
+}
+
+func (p *cloudflareProfile) retryWindow() time.Duration {
+	if p == nil {
+		return 0
+	}
+	return 6 * time.Second
+}
+
+// verifyEndpoint takes the endpoint for the key the registration named, or
+// for a certificate that is good for the server name as any server's must be.
+func (p *cloudflareProfile) verifyEndpoint(state tls.ConnectionState, roots *x509.CertPool, timeFunc func() time.Time) error {
+	if len(state.PeerCertificates) == 0 {
+		return E.New("cloudflare: missing peer certificate")
+	}
+	leaf := state.PeerCertificates[0]
+	publicDER, err := x509.MarshalPKIXPublicKey(leaf.PublicKey)
+	if err == nil {
+		if shown := sha256.Sum256(publicDER); bytes.Equal(shown[:], p.endpointKey) {
+			return nil
+		}
+	}
+	if state.ServerName == "" {
+		return E.New("cloudflare: the endpoint does not show the key of the registration")
+	}
+	options := x509.VerifyOptions{Roots: roots, DNSName: state.ServerName, Intermediates: x509.NewCertPool()}
+	if timeFunc != nil {
+		options.CurrentTime = timeFunc()
+	}
+	for _, intermediate := range state.PeerCertificates[1:] {
+		options.Intermediates.AddCert(intermediate)
+	}
+	_, err = leaf.Verify(options)
+	if err != nil {
+		return E.Cause(err, "cloudflare: the endpoint shows neither the key of the registration nor a certificate for ", state.ServerName)
+	}
+	return nil
 }
 
 // clientCertificate makes the certificate the device shows: its key, signed
