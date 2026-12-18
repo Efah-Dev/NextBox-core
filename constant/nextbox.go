@@ -4,3 +4,6 @@ package constant
 // (nextbox/VERSION). Version stays the version of the sing-box source it is
 // based on: the configuration follows that one.
 var NextBoxVersion = "unknown"
+
+// V2RayTransportTypeXHTTP is Xray-core's XHTTP (SplitHTTP) transport.
+const V2RayTransportTypeXHTTP = "xhttp"

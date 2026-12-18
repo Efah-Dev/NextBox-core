@@ -19,6 +19,40 @@ the sing-box project: please do not report problems with it there.
 - VLESS outbound: `encryption`, the VLESS encryption of Xray-core
   (`mlkem768x25519plus…`). The code in `common/vlessenc` is taken from Xray-core
   and stays under the Mozilla Public License 2.0 (`common/vlessenc/LICENSE`).
+- V2Ray transport `xhttp`, for outbounds: the client side of Xray-core's XHTTP
+  (SplitHTTP), in the modes `packet-up`, `stream-up` and `stream-one`, over
+  HTTP/1.1, HTTP/2 (TLS, uTLS, REALITY) and HTTP/3. The code in
+  `transport/v2rayxhttp` is written for sing-box after the protocol as Xray-core
+  speaks it. Not there yet: a separate download connection (`downloadSettings`)
+  and the placements of padding, session and sequence other than the default.
+
+  ```json
+  "transport": {
+    "type": "xhttp",
+    "host": "cdn.example.com",
+    "path": "/path",
+    "mode": "auto",
+    "headers": {},
+    "no_grpc_header": false,
+    "x_padding_bytes": "100-1000",
+    "sc_max_each_post_bytes": 1000000,
+    "sc_min_posts_interval_ms": 30,
+    "xmux": {
+      "max_concurrency": 0,
+      "max_connections": 3,
+      "c_max_reuse_times": 0,
+      "h_max_request_times": "600-900",
+      "h_max_reusable_secs": "1800-3000"
+    },
+    "idle_timeout": "45s",
+    "ping_timeout": "0s"
+  }
+  ```
+
+  Only `type` is needed; the values shown are the defaults. A number may also be
+  a range, `"from-to"`. Once `xmux` is given, what it leaves out is no limit. `auto` is `stream-one` with REALITY and `packet-up`
+  otherwise. The HTTP version follows from TLS: HTTP/1.1 without TLS or with
+  `alpn` of only `http/1.1`, HTTP/3 with `alpn` of only `h3`, HTTP/2 otherwise.
 
 Later changes are added to this list as they are made.
 
