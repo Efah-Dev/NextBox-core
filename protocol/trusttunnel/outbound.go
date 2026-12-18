@@ -55,23 +55,26 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 	if strings.Contains(options.Username, ":") {
 		return nil, E.New("the username cannot have a colon in it")
 	}
-	http3 := false
+	var http2, http3 bool
 	switch strings.ToLower(options.UpstreamProtocol) {
 	case "", "http2", "h2":
+		http2 = true
 	case "http3", "h3":
 		http3 = true
+	case "auto":
+		http2, http3 = true, true
 	default:
 		return nil, E.New("unknown upstream_protocol: ", options.UpstreamProtocol)
 	}
-	tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
-		Context:        ctx,
-		Logger:         logger,
-		ServerAddress:  options.Server,
-		Options:        common.PtrValueOrDefault(options.TLS),
-		DomainResolver: options.DomainResolver,
-	})
-	if err != nil {
-		return nil, err
+	// each kind of session sets its own ALPN, so each gets a configuration
+	newTLSConfig := func() (tls.Config, error) {
+		return tls.NewClientWithOptions(tls.ClientOptions{
+			Context:        ctx,
+			Logger:         logger,
+			ServerAddress:  options.Server,
+			Options:        common.PtrValueOrDefault(options.TLS),
+			DomainResolver: options.DomainResolver,
+		})
 	}
 	outboundDialer, err := dialer.New(ctx, options.DialerOptions, options.ServerIsDomain())
 	if err != nil {
@@ -86,8 +89,13 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		h.queryOptions = resolveDialer.QueryOptions()
 	}
 	authorization := credentials(options.Username, options.Password)
+	var http3Session, http2Session session
 	if http3 {
-		h.session, err = newHTTP3Session(ctx, outboundDialer, options.ServerOptions.Build(), tlsConfig, authorization, quicSettings{
+		tlsConfig, err := newTLSConfig()
+		if err != nil {
+			return nil, err
+		}
+		http3Session, err = newHTTP3Session(ctx, outboundDialer, options.ServerOptions.Build(), tlsConfig, authorization, quicSettings{
 			IdleTimeout:             options.IdleTimeout.Build(),
 			KeepAlivePeriod:         options.KeepAlivePeriod.Build(),
 			StreamReceiveWindow:     options.StreamReceiveWindow.Value(),
@@ -97,10 +105,29 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 			DisablePathMTUDiscovery: options.DisablePathMTUDiscovery,
 		})
 		if err != nil {
+			if !http2 {
+				return nil, err
+			}
+			// "auto" where HTTP/3 cannot be used (a build without QUIC, a
+			// browser's TLS fingerprint): HTTP/2 alone.
+			http3Session = nil
+		}
+	}
+	if http2 {
+		tlsConfig, err := newTLSConfig()
+		if err != nil {
 			return nil, err
 		}
-	} else {
-		h.session = newHTTP2Session(outboundDialer, options.ServerOptions.Build(), tlsConfig, authorization, options.IdleTimeout.Build(), 0)
+		// the idle timeout of the options is QUIC's
+		http2Session = newHTTP2Session(outboundDialer, options.ServerOptions.Build(), tlsConfig, authorization, 0, 0)
+	}
+	switch {
+	case http3Session != nil && http2Session != nil:
+		h.session = newAutoSession(http3Session, http2Session)
+	case http3Session != nil:
+		h.session = http3Session
+	default:
+		h.session = http2Session
 	}
 	h.udp = newUDPMultiplexer(func(ctx context.Context) (net.Conn, error) {
 		return h.session.open(ctx, udpAuthority, udpAuthority)

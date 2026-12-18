@@ -155,6 +155,7 @@ type testEndpoint struct {
 
 	access      sync.Mutex
 	authorities []string
+	versions    []int
 	userAgents  []string
 	apps        []string
 	remotes     map[string]bool
@@ -186,8 +187,23 @@ func startEndpoint(t *testing.T, protocol string) *testEndpoint {
 		remotes:     make(map[string]bool),
 	}
 	tlsConfig := &stdtls.Config{Certificates: []stdtls.Certificate{{Certificate: [][]byte{rawCert}, PrivateKey: key}}}
-	if protocol == "http3" {
-		socket, err := net.ListenPacket("udp", "127.0.0.1:0")
+	// "both" is HTTP/2 and HTTP/3 on one port number, as a real endpoint listens
+	address := "127.0.0.1:0"
+	if protocol != "http3" {
+		h2Config := tlsConfig.Clone()
+		h2Config.NextProtos = []string{"h2"}
+		listener, err := stdtls.Listen("tcp", address, h2Config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		server := &http.Server{Handler: http.HandlerFunc(e.serve)}
+		go server.Serve(listener)
+		e.address = M.SocksaddrFromNet(listener.Addr())
+		address = listener.Addr().String()
+		e.closers = append(e.closers, func() { server.Close() })
+	}
+	if protocol != "http2" {
+		socket, err := net.ListenPacket("udp", address)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -195,16 +211,6 @@ func startEndpoint(t *testing.T, protocol string) *testEndpoint {
 		go server.Serve(socket)
 		e.address = M.SocksaddrFromNet(socket.LocalAddr())
 		e.closers = append(e.closers, func() { server.Close(); socket.Close() })
-	} else {
-		tlsConfig.NextProtos = []string{"h2"}
-		listener, err := stdtls.Listen("tcp", "127.0.0.1:0", tlsConfig)
-		if err != nil {
-			t.Fatal(err)
-		}
-		server := &http.Server{Handler: http.HandlerFunc(e.serve)}
-		go server.Serve(listener)
-		e.address = M.SocksaddrFromNet(listener.Addr())
-		e.closers = append(e.closers, func() { server.Close() })
 	}
 	t.Cleanup(e.stop)
 	return e
@@ -220,6 +226,7 @@ func (e *testEndpoint) stop() {
 func (e *testEndpoint) serve(writer http.ResponseWriter, request *http.Request) {
 	e.access.Lock()
 	e.authorities = append(e.authorities, request.Host)
+	e.versions = append(e.versions, request.ProtoMajor)
 	e.userAgents = append(e.userAgents, request.Header.Get("User-Agent"))
 	e.remotes[request.RemoteAddr] = true
 	e.access.Unlock()
@@ -308,31 +315,42 @@ func (e *testEndpoint) multiplex(writer io.Writer, control *http.ResponseControl
 // client is an outbound as NewOutbound makes it, but for the dialer and the
 // DNS: the system's dialer, and names that end in ".test" for addresses.
 func (e *testEndpoint) client(t *testing.T, protocol string, password string) *Outbound {
-	tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
-		Context:       context.Background(),
-		Logger:        log.NewNOPFactory().Logger(),
-		ServerAddress: "vpn.example.com",
-		Options: option.OutboundTLSOptions{
-			Enabled:     true,
-			ServerName:  "vpn.example.com",
-			Certificate: []string{string(e.certificate)},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
+	newTLSConfig := func() tls.Config {
+		tlsConfig, err := tls.NewClientWithOptions(tls.ClientOptions{
+			Context:       context.Background(),
+			Logger:        log.NewNOPFactory().Logger(),
+			ServerAddress: "vpn.example.com",
+			Options: option.OutboundTLSOptions{
+				Enabled:     true,
+				ServerName:  "vpn.example.com",
+				Certificate: []string{string(e.certificate)},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tlsConfig
 	}
+	var err error
 	h := &Outbound{
 		Adapter: outbound.NewAdapter(C.TypeTrustTunnel, "test", []string{N.NetworkTCP, N.NetworkUDP}, nil),
 		logger:  log.NewNOPFactory().Logger(),
 	}
 	authorization := credentials(testUser, password)
-	if protocol == "http3" {
-		h.session, err = newHTTP3Session(context.Background(), N.SystemDialer, e.address, tlsConfig, authorization, quicSettings{})
+	var http3Session, http2Session session
+	if protocol != "http2" {
+		http3Session, err = newHTTP3Session(context.Background(), N.SystemDialer, e.address, newTLSConfig(), authorization, quicSettings{})
 		if err != nil {
 			t.Fatal(err)
 		}
-	} else {
-		h.session = newHTTP2Session(N.SystemDialer, e.address, tlsConfig, authorization, 0, 0)
+		h.session = http3Session
+	}
+	if protocol != "http3" {
+		http2Session = newHTTP2Session(N.SystemDialer, e.address, newTLSConfig(), authorization, 0, 0)
+		h.session = http2Session
+	}
+	if protocol == "auto" {
+		h.session = newAutoSession(http3Session, http2Session)
 	}
 	h.udp = newUDPMultiplexer(func(ctx context.Context) (net.Conn, error) {
 		return h.session.open(ctx, udpAuthority, udpAuthority)
@@ -696,4 +714,112 @@ func TestCredentials(t *testing.T) {
 	if got := userAgent("chrome.exe"); got != platform()+" chrome.exe" {
 		t.Error(got)
 	}
+}
+
+// "auto": HTTP/3 where it gets through, HTTP/2 where it does not, and the
+// choice is kept.
+func TestAutoProtocol(t *testing.T) {
+	for _, c := range []struct {
+		serves string
+		want   int
+	}{{"both", 3}, {"http2", 2}, {"http3", 3}} {
+		t.Run("endpoint with "+c.serves, func(t *testing.T) {
+			endpoint := startEndpoint(t, c.serves)
+			h := endpoint.client(t, "auto", testPassword)
+			started := time.Now()
+			conn, err := h.DialContext(withTimeout(t, 20*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			echoStream(t, conn, 100000)
+			conn.Close()
+			if took := time.Since(started); took > 5*time.Second {
+				t.Error("the first tunnel took ", took)
+			}
+			// once chosen, no second is waited for the other protocol
+			started = time.Now()
+			for range 5 {
+				conn, err = h.DialContext(withTimeout(t, 20*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				echoStream(t, conn, 1000)
+				conn.Close()
+			}
+			if took := time.Since(started); took > 900*time.Millisecond {
+				t.Error("five more tunnels took ", took, ": the choice was not kept")
+			}
+			// UDP goes the same way
+			packets, err := h.ListenPacket(withTimeout(t, 20*time.Second), M.ParseSocksaddr("192.0.2.7:53"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			packets.WriteTo([]byte("a question"), M.ParseSocksaddr("192.0.2.7:53"))
+			packets.SetReadDeadline(time.Now().Add(10 * time.Second))
+			got := make([]byte, 100)
+			n, _, err := packets.ReadFrom(got)
+			if err != nil || string(got[:n]) != "a question" {
+				t.Errorf("UDP: %q, %v", got[:n], err)
+			}
+			packets.Close()
+
+			endpoint.access.Lock()
+			defer endpoint.access.Unlock()
+			last := endpoint.versions[len(endpoint.versions)-6:]
+			for _, version := range last {
+				if version != c.want {
+					t.Errorf("the endpoint was reached over HTTP/%d, HTTP/%d was expected: %v", version, c.want, endpoint.versions)
+					break
+				}
+			}
+		})
+	}
+	t.Run("a wrong password", func(t *testing.T) {
+		endpoint := startEndpoint(t, "both")
+		h := endpoint.client(t, "auto", "other")
+		_, err := h.DialContext(withTimeout(t, 10*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+		if !errors.Is(err, errAuthentication) {
+			t.Error(err)
+		}
+	})
+	t.Run("no endpoint", func(t *testing.T) {
+		endpoint := startEndpoint(t, "both")
+		h := endpoint.client(t, "auto", testPassword)
+		endpoint.stop()
+		started := time.Now()
+		_, err := h.DialContext(withTimeout(t, 4*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+		if err == nil {
+			t.Error("a tunnel was opened with no endpoint there")
+		}
+		if time.Since(started) > 6*time.Second {
+			t.Error("the dial went on for ", time.Since(started))
+		}
+	})
+	t.Run("the chosen protocol stops working", func(t *testing.T) {
+		endpoint := startEndpoint(t, "both")
+		h := endpoint.client(t, "auto", testPassword)
+		conn, err := h.DialContext(withTimeout(t, 20*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		conn.Close()
+		// HTTP/3 goes away, HTTP/2 stays
+		endpoint.closers[1]()
+		h.session.(*autoSession).http3.reset()
+		started := time.Now()
+		conn, err = h.DialContext(withTimeout(t, 25*time.Second), N.NetworkTCP, M.ParseSocksaddr("example.org:80"))
+		if err != nil {
+			t.Fatal("after HTTP/3 went away: ", err)
+		}
+		if took := time.Since(started); took > 4*time.Second {
+			t.Error("the change to HTTP/2 took ", took)
+		}
+		echoStream(t, conn, 1000)
+		conn.Close()
+		endpoint.access.Lock()
+		defer endpoint.access.Unlock()
+		if first, last := endpoint.versions[0], endpoint.versions[len(endpoint.versions)-1]; first != 3 || last != 2 {
+			t.Errorf("first over HTTP/%d, then over HTTP/%d", first, last)
+		}
+	})
 }

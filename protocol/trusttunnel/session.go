@@ -9,7 +9,6 @@ import (
 
 	"github.com/sagernet/sing-box/common/tls"
 	"github.com/sagernet/sing-box/transport/http2client"
-	E "github.com/sagernet/sing/common/exceptions"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
 )
@@ -25,14 +24,26 @@ type quicSettings struct {
 	DisablePathMTUDiscovery bool
 }
 
+// answerError is a status other than 200 from the endpoint.
+type answerError struct {
+	message string
+}
+
+func (e *answerError) Error() string {
+	return e.message
+}
+
 // errAuthentication is the endpoint's 407.
-var errAuthentication = E.New("trusttunnel: the endpoint does not accept the user name and password")
+var errAuthentication error = &answerError{"trusttunnel: the endpoint does not accept the user name and password"}
 
 // session is the HTTP/2 or HTTP/3 connection to the endpoint.
 type session interface {
 	// open sends a CONNECT for the authority and gives the stream once the
 	// endpoint answered 200.
 	open(ctx context.Context, authority string, application string) (net.Conn, error)
+	// connected says whether open can go ahead without first connecting to
+	// the endpoint, as far as that is known.
+	connected() bool
 	setKeepIdleConnections(keep bool)
 	closeIdleConnections()
 	// reset drops the connections to the endpoint; the next open makes new
@@ -56,7 +67,7 @@ func statusError(response *http.Response) error {
 	if response.StatusCode == http.StatusProxyAuthRequired {
 		return errAuthentication
 	}
-	return E.New("trusttunnel: the endpoint answered ", response.Status)
+	return &answerError{"trusttunnel: the endpoint answered " + response.Status}
 }
 
 // http2Session sends the requests over HTTP/2 connections that sing-box's
@@ -102,6 +113,12 @@ func (s *http2Session) open(ctx context.Context, authority string, application s
 		return nil, statusError(response)
 	}
 	return stream, nil
+}
+
+// The HTTP/2 client keeps its connections to itself; a refused or reset TCP
+// connection shows at once in any case.
+func (s *http2Session) connected() bool {
+	return true
 }
 
 func (s *http2Session) setKeepIdleConnections(keep bool) {

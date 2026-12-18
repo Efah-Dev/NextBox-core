@@ -204,6 +204,13 @@ func (s *http3Session) open(ctx context.Context, authority string, application s
 	}
 }
 
+func (s *http3Session) connected() bool {
+	s.access.Lock()
+	conn := s.conn
+	s.access.Unlock()
+	return conn != nil && conn.alive()
+}
+
 // drop takes a connection out of use; it is closed when its streams ended.
 func (s *http3Session) drop(conn *http3Connection) {
 	s.access.Lock()
