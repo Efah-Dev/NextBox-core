@@ -23,9 +23,11 @@ import (
 type baseConn struct {
 	client *Client
 	lane   lane
-	ctx    context.Context
-	cancel context.CancelCauseFunc
-	onFail func(err error)
+	// downloadLane is lane unless the download comes from another server
+	downloadLane lane
+	ctx          context.Context
+	cancel       context.CancelCauseFunc
+	onFail       func(err error)
 
 	access  sync.Mutex
 	created chan struct{} // closed when the download answered or failed
@@ -41,7 +43,7 @@ func (c *baseConn) download(request *http.Request, responseTimeout time.Duration
 	timer := time.AfterFunc(responseTimeout, func() {
 		c.fail(os.ErrDeadlineExceeded)
 	})
-	response, done, err := c.lane.RoundTrip(c.ctx, request)
+	response, done, err := c.downloadLane.RoundTrip(c.ctx, request)
 	timer.Stop()
 	if err == nil && response.StatusCode != http.StatusOK {
 		response.Body.Close()
@@ -154,6 +156,9 @@ func (c *baseConn) close() bool {
 	c.access.Unlock()
 	c.cancel(net.ErrClosed)
 	c.lane.Close()
+	if c.downloadLane != nil && c.downloadLane != c.lane {
+		c.downloadLane.Close()
+	}
 	if body != nil && !failed {
 		body.Close()
 		done()
@@ -349,7 +354,7 @@ func (c *packetConn) sendPiece(sequence string, piece []byte, markWritten func()
 	ctx := httptrace.WithClientTrace(c.ctx, &httptrace.ClientTrace{
 		WroteRequest: func(httptrace.WroteRequestInfo) { markWritten() },
 	})
-	request, err := c.client.newRequest(ctx, http.MethodPost, c.sessionID, sequence, bytes.NewReader(piece))
+	request, err := c.client.newRequest(ctx, c.client.upload, c.client.shape.uplinkMethod, c.sessionID, sequence, bytes.NewReader(piece), piece)
 	if err != nil {
 		return err
 	}

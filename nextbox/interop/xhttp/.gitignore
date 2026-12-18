@@ -4,3 +4,5 @@ cert.pem
 *.log
 *.json
 *.bin
+forward.count
+*.out

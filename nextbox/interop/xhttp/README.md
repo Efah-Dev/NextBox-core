@@ -19,7 +19,12 @@ and stream-one. A case downloads 300 KB three times and 6 MB once, uploads
 500 KB and 3.5 MB, runs four downloads and an upload at once, and fetches a
 page over HTTPS, all compared by checksum. Then come the options (small upload
 pieces, padding, host and query in the path, own headers, connection limits),
-XHTTP together with VLESS encryption, and five cases that must give nothing: a
+how the requests are made up (the session id and the packet number in the
+query, in headers and in cookies; the upload by PUT and GET, in headers and in
+cookies; the padding in its other places and of the other kind; session ids of
+a given kind), the download by another way (`forward.mjs` passes a second
+port on to the server and counts what came through it), XHTTP together with
+VLESS encryption, and cases that must give nothing: a
 wrong path, a wrong host, a mode the server does not take, padding the server
 finds too short, and TLS towards a server without it.
 

@@ -29,12 +29,58 @@ type V2RayXHTTPOptions struct {
 	// ScMinPostsIntervalMs is the shortest time between two upload requests
 	// in packet-up mode.
 	ScMinPostsIntervalMs *XHTTPRange `json:"sc_min_posts_interval_ms,omitempty"`
+	// The following say how the requests are made up; the server must be
+	// set up the same way. Left out, they are Xray-core's defaults.
+	//
+	// UplinkHTTPMethod is the method of the upload requests (POST).
+	UplinkHTTPMethod string `json:"uplink_http_method,omitempty"`
+	// SessionPlacement and SeqPlacement are where the session id and the
+	// packet number go: "path", "query", "header" or "cookie", under
+	// SessionKey and SeqKey.
+	SessionPlacement string `json:"session_placement,omitempty"`
+	SessionKey       string `json:"session_key,omitempty"`
+	SeqPlacement     string `json:"seq_placement,omitempty"`
+	SeqKey           string `json:"seq_key,omitempty"`
+	// SessionIDTable is the characters a session id is made of, or one of
+	// Xray-core's names for such a set ("hex", "Base62", …), with
+	// SessionIDLength. Without it the id is a UUID.
+	SessionIDTable  string      `json:"session_id_table,omitempty"`
+	SessionIDLength *XHTTPRange `json:"session_id_length,omitempty"`
+	// UplinkDataPlacement is where a piece of upload goes in packet-up
+	// mode: "body", or "header" or "cookie" in pieces of UplinkChunkSize
+	// under UplinkDataKey.
+	UplinkDataPlacement string      `json:"uplink_data_placement,omitempty"`
+	UplinkDataKey       string      `json:"uplink_data_key,omitempty"`
+	UplinkChunkSize     *XHTTPRange `json:"uplink_chunk_size,omitempty"`
+	// XPaddingObfsMode puts the padding where XPaddingPlacement says
+	// ("queryInHeader", "header", "query" or "cookie", under XPaddingKey and
+	// in XPaddingHeader), made by XPaddingMethod ("repeat-x" or
+	// "tokenish").
+	XPaddingObfsMode  bool   `json:"x_padding_obfs_mode,omitempty"`
+	XPaddingKey       string `json:"x_padding_key,omitempty"`
+	XPaddingHeader    string `json:"x_padding_header,omitempty"`
+	XPaddingPlacement string `json:"x_padding_placement,omitempty"`
+	XPaddingMethod    string `json:"x_padding_method,omitempty"`
+	// Download is another server that the download of a connection comes
+	// from (Xray-core's downloadSettings); the upload goes to the outbound's
+	// own.
+	Download *V2RayXHTTPDownloadOptions `json:"download,omitempty"`
 	// Xmux says how far HTTP/2 connections are shared. Without it: up to
 	// three connections, each for 600 to 900 requests and 1800 to 3000
 	// seconds.
 	Xmux        *V2RayXHTTPXmuxOptions `json:"xmux,omitempty"`
 	IdleTimeout badoption.Duration     `json:"idle_timeout,omitempty"`
 	PingTimeout badoption.Duration     `json:"ping_timeout,omitempty"`
+}
+
+// V2RayXHTTPDownloadOptions is where the download comes from. Host and path
+// are those of the upload when left out.
+type V2RayXHTTPDownloadOptions struct {
+	ServerOptions
+	OutboundTLSOptionsContainer
+	Host string                 `json:"host,omitempty"`
+	Path string                 `json:"path,omitempty"`
+	Xmux *V2RayXHTTPXmuxOptions `json:"xmux,omitempty"`
 }
 
 // V2RayXHTTPXmuxOptions follows Xray-core's XMUX. A value left out is no

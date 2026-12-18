@@ -23,8 +23,9 @@ the sing-box project: please do not report problems with it there.
   (SplitHTTP), in the modes `packet-up`, `stream-up` and `stream-one`, over
   HTTP/1.1, HTTP/2 (TLS, uTLS, REALITY) and HTTP/3. The code in
   `transport/v2rayxhttp` is written for sing-box after the protocol as Xray-core
-  speaks it. Not there yet: a separate download connection (`downloadSettings`)
-  and the placements of padding, session and sequence other than the default.
+  speaks it, with a separate server for the download (`download`, Xray-core's
+  `downloadSettings`) and Xray-core's options for how the requests are made
+  up.
 
   ```json
   "transport": {
@@ -45,7 +46,32 @@ the sing-box project: please do not report problems with it there.
       "h_max_reusable_secs": "1800-3000"
     },
     "idle_timeout": "45s",
-    "ping_timeout": "0s"
+    "ping_timeout": "0s",
+
+    "uplink_http_method": "POST",
+    "session_placement": "path",
+    "session_key": "",
+    "seq_placement": "path",
+    "seq_key": "",
+    "session_id_table": "",
+    "session_id_length": 0,
+    "uplink_data_placement": "body",
+    "uplink_data_key": "",
+    "uplink_chunk_size": 0,
+    "x_padding_obfs_mode": false,
+    "x_padding_placement": "queryInHeader",
+    "x_padding_key": "x_padding",
+    "x_padding_header": "X-Padding",
+    "x_padding_method": "repeat-x",
+
+    "download": {
+      "server": "",
+      "server_port": 443,
+      "tls": {},
+      "host": "",
+      "path": "",
+      "xmux": {}
+    }
   }
   ```
 
@@ -53,6 +79,15 @@ the sing-box project: please do not report problems with it there.
   a range, `"from-to"`. Once `xmux` is given, what it leaves out is no limit. `auto` is `stream-one` with REALITY and `packet-up`
   otherwise. The HTTP version follows from TLS: HTTP/1.1 without TLS or with
   `alpn` of only `http/1.1`, HTTP/3 with `alpn` of only `h3`, HTTP/2 otherwise.
+
+  The second group of fields says how the requests are made up and has the
+  meaning of Xray-core's fields of the same names (`uplinkHTTPMethod`,
+  `sessionIDPlacement`, `seqPlacement`, `uplinkDataPlacement`,
+  `xPaddingObfsMode` and so on); the server must be set up the same way.
+  Placements are `path`, `query`, `header` or `cookie`. With `download` the
+  request whose response is a connection's download goes to that server, with
+  its own TLS, and everything else to the outbound's; host and path are the
+  upload's when left out, and `stream-one` cannot be used.
 - Outbound `mieru`: a client for [mieru](https://github.com/enfein/mieru), over its
   TCP and UDP transports, with UDP through the node. The protocol is mieru's own
   code (`github.com/enfein/mieru/v3`, GPL-3.0), used through the API it has for
@@ -133,12 +168,13 @@ the sing-box project: please do not report problems with it there.
   }
   ```
 
-  `tls` is needed. `upstream_protocol` is `http2` or `http3`; `http3`
+  `tls` is needed. `upstream_protocol` is `http2`, `http3` or `auto`; `http3`
   needs a build with `with_quic` and takes sing-box's QUIC fields, and a
   browser's TLS fingerprint (`utls`) applies to `http2` only. UDP packets
   carry addresses, so a UDP destination given by name is looked up by
-  sing-box's DNS. Not there: ICMP (`_icmp`), choosing between HTTP/3 and
-  HTTP/2 by itself, and the client random prefix and key of TrustTunnel's
+  sing-box's DNS. With `auto`, HTTP/3 is tried and HTTP/2 as well once that
+  took a second or failed; what gets through first is used from then on. Not
+  there: ICMP (`_icmp`), and the client random prefix and key of TrustTunnel's
   rules.
 
 Later changes are added to this list as they are made.

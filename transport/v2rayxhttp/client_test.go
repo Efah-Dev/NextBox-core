@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"encoding/base64"
 	"io"
 	"net"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 	"github.com/sagernet/sing/common/json"
 	M "github.com/sagernet/sing/common/metadata"
 	N "github.com/sagernet/sing/common/network"
+
+	"golang.org/x/net/http2/hpack"
 )
 
 // echoServer speaks the server side of XHTTP as far as the client needs it
@@ -192,22 +195,26 @@ func newTestClient(t *testing.T, server *echoServer, version int, mode string, c
 	if err != nil {
 		t.Fatal(err)
 	}
+	shape, err := newRequestShape(option.V2RayXHTTPOptions{}, mode)
+	if err != nil {
+		t.Fatal(err)
+	}
 	client := &Client{
 		mode:         mode,
-		headers:      requestHeaders(nil),
+		shape:        shape,
 		grpcHeader:   true,
-		padding:      rangeOr(nil, 100, 1000),
 		postBytes:    rangeOr(nil, 1000000, 1000000),
 		postInterval: rangeOr(nil, 30, 30),
 	}
-	client.requestURL = url.URL{Scheme: "http", Host: "echo.test", Path: "/xh/"}
+	target := &endpoint{requestURL: url.URL{Scheme: "http", Host: "echo.test", Path: "/xh/"}}
+	client.upload, client.download = target, target
 	if change != nil {
 		change(client, &settings)
 	}
 	if version == 1 {
-		client.transport = newHTTP1Transport(N.SystemDialer, server.address())
+		target.transport = newHTTP1Transport(N.SystemDialer, server.address())
 	} else {
-		client.transport = newHTTP2Transport(N.SystemDialer, server.address(), settings, 0, 0)
+		target.transport = newHTTP2Transport(N.SystemDialer, server.address(), settings, 0, 0)
 	}
 	t.Cleanup(func() { client.Close() })
 	return client
@@ -414,9 +421,11 @@ func TestRefused(t *testing.T) {
 	go server.Serve(listener)
 	defer server.Close()
 	for _, mode := range []string{ModePacketUp, ModeStreamUp, ModeStreamOne} {
-		client := &Client{mode: mode, headers: requestHeaders(nil), padding: rangeOr(nil, 100, 1000), postBytes: rangeOr(nil, 1000, 1000), postInterval: rangeOr(nil, 30, 30)}
-		client.requestURL = url.URL{Scheme: "http", Host: "echo.test", Path: "/xh/"}
-		client.transport = newHTTP1Transport(N.SystemDialer, M.SocksaddrFromNet(listener.Addr()))
+		shape, _ := newRequestShape(option.V2RayXHTTPOptions{}, mode)
+		client := &Client{mode: mode, shape: shape, postBytes: rangeOr(nil, 1000, 1000), postInterval: rangeOr(nil, 30, 30)}
+		target := &endpoint{requestURL: url.URL{Scheme: "http", Host: "echo.test", Path: "/xh/"}}
+		target.transport = newHTTP1Transport(N.SystemDialer, M.SocksaddrFromNet(listener.Addr()))
+		client.upload, client.download = target, target
 		conn, err := client.DialContext(context.Background())
 		if err != nil {
 			t.Fatal(err)
@@ -518,5 +527,156 @@ func TestHeaders(t *testing.T) {
 	header := requestHeaders(own)
 	if header.Get("User-Agent") != "mine" || header.Get("Accept") != "text/plain" || len(header["Sec-CH-UA"]) != 0 || header.Get("Sec-Fetch-Mode") != "cors" {
 		t.Error(header)
+	}
+}
+
+// What the options make of a request, compared with what Xray-core's client
+// writes for the same settings (transport/internet/splithttp/config.go,
+// FillStreamRequest and FillPacketRequest).
+func TestRequestShape(t *testing.T) {
+	base := url.URL{Scheme: "https", Host: "cdn.example.com", Path: "/xh", RawQuery: "ed=2560"}
+	build := func(options option.V2RayXHTTPOptions, sessionID string, sequence string, payload []byte) *http.Request {
+		t.Helper()
+		shape, err := newRequestShape(options, ModePacketUp)
+		if err != nil {
+			t.Fatal(err)
+		}
+		target := base
+		if (shape.sessionPlacement == placementPath || shape.sequencePlacement == placementPath) && !strings.HasSuffix(target.Path, "/") {
+			target.Path += "/"
+		}
+		client := &Client{shape: shape}
+		var body io.Reader
+		if payload != nil {
+			body = bytes.NewReader(payload)
+		}
+		request, err := client.newRequest(context.Background(), &endpoint{requestURL: target}, shape.uplinkMethod, sessionID, sequence, body, payload)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return request
+	}
+
+	// the defaults: everything in the path, the padding as the query of a Referer that is the address itself
+	request := build(option.V2RayXHTTPOptions{}, "sid", "7", []byte("data"))
+	referer, err := url.Parse(request.Header.Get("Referer"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	padding := referer.Query().Get("x_padding")
+	if request.Method != "POST" || request.URL.Path != "/xh/sid/7" || request.URL.RawQuery != "ed=2560" ||
+		referer.Path != "/xh/" || referer.Host != "cdn.example.com" || len(padding) < 100 || len(padding) > 1000 || strings.Trim(padding, "X") != "" ||
+		request.ContentLength != 4 || len(request.Cookies()) != 0 {
+		t.Errorf("defaults: %s %s, Referer %s, %d bytes", request.Method, request.URL, request.Header.Get("Referer"), request.ContentLength)
+	}
+
+	// session and sequence in the query and in headers, with Xray-core's default keys; no slash is added then
+	request = build(option.V2RayXHTTPOptions{SessionPlacement: "query", SeqPlacement: "header", UplinkHTTPMethod: "put"}, "sid", "7", []byte("data"))
+	if request.Method != "PUT" || request.URL.Path != "/xh" || request.URL.Query().Get("x_session") != "sid" || request.URL.Query().Get("ed") != "2560" || request.Header.Get("X-Seq") != "7" {
+		t.Errorf("query and header: %s %s, X-Seq %q", request.Method, request.URL, request.Header.Get("X-Seq"))
+	}
+	request = build(option.V2RayXHTTPOptions{SessionPlacement: "cookie", SessionKey: "s", SeqPlacement: "query", SeqKey: "n"}, "sid", "7", nil)
+	cookie, err := request.Cookie("s")
+	if err != nil || cookie.Value != "sid" || request.URL.Query().Get("n") != "7" || request.URL.Path != "/xh" {
+		t.Errorf("cookie and query: %s, cookies %v", request.URL, request.Cookies())
+	}
+
+	// the upload in headers and in cookies: unpadded URL-safe base64 in numbered pieces, and no body
+	payload := make([]byte, 5000)
+	rand.Read(payload)
+	for _, where := range []string{"header", "cookie"} {
+		request = build(option.V2RayXHTTPOptions{UplinkDataPlacement: where, UplinkChunkSize: &option.XHTTPRange{From: 1000, To: 1500}}, "sid", "0", payload)
+		var encoded strings.Builder
+		for index := 0; ; index++ {
+			var piece string
+			if where == "header" {
+				piece = request.Header.Get("X-Data-" + strconv.Itoa(index))
+			} else if cookie, err := request.Cookie("x_data_" + strconv.Itoa(index)); err == nil {
+				piece = cookie.Value
+			}
+			if piece == "" {
+				if index < 5 {
+					t.Errorf("%s: %d pieces for 5000 bytes in pieces of 1000 to 1500", where, index)
+				}
+				break
+			}
+			if len(piece) > 1500 {
+				t.Errorf("%s: a piece of %d", where, len(piece))
+			}
+			encoded.WriteString(piece)
+		}
+		decoded, err := base64.RawURLEncoding.DecodeString(encoded.String())
+		if err != nil || !bytes.Equal(decoded, payload) {
+			t.Errorf("%s: the pieces do not give the upload back: %v", where, err)
+		}
+		if request.Body != nil && request.Body != http.NoBody {
+			t.Errorf("%s: the request has a body as well", where)
+		}
+	}
+
+	// the padding elsewhere, and of the other kind
+	request = build(option.V2RayXHTTPOptions{XPaddingObfsMode: true, XPaddingPlacement: "header", XPaddingHeader: "X-Pad", XPaddingBytes: &option.XHTTPRange{From: 300, To: 300}}, "sid", "", nil)
+	if len(request.Header.Get("X-Pad")) != 300 || request.Header.Get("Referer") != "" {
+		t.Errorf("padding in a header: %d, Referer %q", len(request.Header.Get("X-Pad")), request.Header.Get("Referer"))
+	}
+	request = build(option.V2RayXHTTPOptions{XPaddingObfsMode: true, XPaddingPlacement: "query", XPaddingKey: "p"}, "sid", "", nil)
+	if value := request.URL.Query().Get("p"); len(value) < 100 || request.URL.Query().Get("ed") != "2560" {
+		t.Errorf("padding in the query: %s", request.URL)
+	}
+	request = build(option.V2RayXHTTPOptions{XPaddingObfsMode: true, XPaddingPlacement: "cookie"}, "sid", "", nil)
+	if cookie, err := request.Cookie("x_padding"); err != nil || len(cookie.Value) < 100 {
+		t.Errorf("padding in a cookie: %v", request.Cookies())
+	}
+	request = build(option.V2RayXHTTPOptions{XPaddingObfsMode: true}, "sid", "", nil)
+	carrier, _ := url.Parse(request.Header.Get("X-Padding"))
+	if carrier == nil || len(carrier.Query().Get("x_padding")) < 100 || carrier.Path != "/xh/" {
+		t.Errorf("padding in a header's query: %q", request.Header.Get("X-Padding"))
+	}
+	for range 20 {
+		request = build(option.V2RayXHTTPOptions{XPaddingObfsMode: true, XPaddingPlacement: "header", XPaddingMethod: "tokenish", XPaddingBytes: &option.XHTTPRange{From: 200, To: 200}}, "sid", "", nil)
+		value := request.Header.Get("X-Padding")
+		// the server counts the bytes after HTTP/2's compression, give or take two
+		if size := int(hpack.HuffmanEncodeLength(value)); size < 198 || size > 202 || strings.Trim(value, "X") == "" {
+			t.Errorf("tokenish padding of %d bytes compressed for 200: %q", size, value)
+		}
+	}
+
+	// session ids of a given kind
+	client := &Client{}
+	client.shape, err = newRequestShape(option.V2RayXHTTPOptions{SessionIDTable: "hex", SessionIDLength: &option.XHTTPRange{From: 16, To: 24}}, ModePacketUp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 20 {
+		id, err := client.newSessionID()
+		if err != nil || len(id) < 16 || len(id) > 24 || strings.Trim(id, "0123456789abcdef") != "" {
+			t.Errorf("session id %q, %v", id, err)
+		}
+	}
+	client.shape, _ = newRequestShape(option.V2RayXHTTPOptions{}, ModePacketUp)
+	if id, _ := client.newSessionID(); len(id) != 36 {
+		t.Errorf("the default session id is a UUID, got %q", id)
+	}
+
+	// what Xray-core refuses is refused here too
+	for name, options := range map[string]option.V2RayXHTTPOptions{
+		"placement":            {SessionPlacement: "body"},
+		"padding placement":    {XPaddingPlacement: "path"},
+		"padding method":       {XPaddingMethod: "zeros"},
+		"data placement":       {UplinkDataPlacement: "query"},
+		"short session ids":    {SessionIDTable: "number", SessionIDLength: &option.XHTTPRange{From: 4, To: 4}},
+		"table without length": {SessionIDTable: "hex"},
+	} {
+		if _, err := newRequestShape(options, ModePacketUp); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+	for name, options := range map[string]option.V2RayXHTTPOptions{
+		"GET outside packet-up":     {UplinkHTTPMethod: "GET"},
+		"headers outside packet-up": {UplinkDataPlacement: "header"},
+	} {
+		if _, err := newRequestShape(options, ModeStreamUp); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
 	}
 }
