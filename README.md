@@ -14,6 +14,9 @@ the sing-box project: please do not report problems with it there.
 - What acts on GitHub by itself (workflows, issue templates, the funding file, the
   dependency bot's settings) is removed: it belongs to the sing-box project.
 
+- The program reports itself as NextBox-core, with its own version (`nextbox/VERSION`)
+  and the version of the sing-box source it is based on.
+
 Later changes are added to this list as they are made.
 
 ## Documentation

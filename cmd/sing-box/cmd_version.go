@@ -29,7 +29,8 @@ func printVersion(cmd *cobra.Command, args []string) {
 		os.Stdout.WriteString(C.Version + "\n")
 		return
 	}
-	version := "sing-box version " + C.Version + "\n\n"
+	// NextBox-core: its own name and version first, then the sing-box it is based on
+	version := "NextBox-core version " + C.NextBoxVersion + " (sing-box " + C.Version + ")\n\n"
 	version += "Environment: " + runtime.Version() + " " + runtime.GOOS + "/" + runtime.GOARCH + "\n"
 
 	var tags string
