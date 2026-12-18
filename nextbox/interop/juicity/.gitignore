@@ -1,0 +1,7 @@
+key.pem
+cert.pem
+*.exe
+*.log
+*.json
+*.bin
+*.out

@@ -85,6 +85,32 @@ the sing-box project: please do not report problems with it there.
   share links. The dial fields of other outbounds (`detour`, `domain_resolver`,
   `bind_interface` and so on) apply. mieru's keys follow the clock: the two
   ends must not be minutes apart.
+- Outbound `juicity`: a client for [Juicity](https://github.com/juicity/juicity),
+  a proxy protocol on QUIC, with UDP through the node. `protocol/juicity` is
+  written for sing-box after the protocol's specification, on sing-box's own
+  QUIC; it needs a build with `with_quic`.
+
+  ```json
+  {
+    "type": "juicity",
+    "server": "juicity.example.com",
+    "server_port": 443,
+    "uuid": "00000000-0000-0000-0000-000000000000",
+    "password": "",
+    "congestion_control": "bbr",
+    "pinned_certchain_sha256": "",
+    "tls": { "enabled": true, "server_name": "juicity.example.com" }
+  }
+  ```
+
+  `tls` is needed; ALPN is always `h3`. `congestion_control` is `bbr`,
+  `cubic` or `new_reno`. `pinned_certchain_sha256` is juicity's pin of the
+  server's certificate chain, in base64 or hex as in its share links: with it
+  the chain is compared to the pin and not checked in any other way. The QUIC
+  fields of sing-box's TUIC and Hysteria 2 outbounds (`idle_timeout`,
+  `keep_alive_period`, `initial_packet_size` and so on) and the dial fields
+  apply. When the server's limit of streams on a connection is reached,
+  further connections are opened.
 
 Later changes are added to this list as they are made.
 

@@ -109,6 +109,8 @@ func ProxyDisplayName(proxyType string) string {
 		return "AnyTLS"
 	case TypeMieru:
 		return "Mieru"
+	case TypeJuicity:
+		return "Juicity"
 	case TypeIKEv2Client:
 		return "IKEv2 Client"
 	case TypeIKEv2Server:

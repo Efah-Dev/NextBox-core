@@ -2,9 +2,10 @@
 
 // udpcheck sends UDP packets to the echo server through a SOCKS5 proxy and expects them back.
 //
-//	udpcheck <proxy> <echo server>     e.g. udpcheck 127.0.0.1:20812 127.0.0.1:20815
+//	udpcheck <proxy> <echo server> [longest]     e.g. udpcheck 127.0.0.1:20812 127.0.0.1:20815 2000
 //
-// The echo server may be a name: it then goes to the proxy as a name. Prints "ok <packets>" or what went wrong.
+// The echo server may be a name: it then goes to the proxy as a name. Packets longer than "longest" bytes are left
+// out, for a server that does not carry them. Prints "ok <packets>" or what went wrong.
 package main
 
 import (
@@ -25,8 +26,12 @@ func fail(format string, args ...any) {
 }
 
 func main() {
-	if len(os.Args) != 3 {
-		fail("usage: udpcheck <proxy> <echo server>")
+	if len(os.Args) != 3 && len(os.Args) != 4 {
+		fail("usage: udpcheck <proxy> <echo server> [longest]")
+	}
+	longest := 65507
+	if len(os.Args) == 4 {
+		longest, _ = strconv.Atoi(os.Args[3])
 	}
 	control, err := net.DialTimeout("tcp", os.Args[1], 5*time.Second)
 	if err != nil {
@@ -67,7 +72,12 @@ func main() {
 	}
 	header = binary.BigEndian.AppendUint16(header, uint16(port))
 
-	sizes := []int{1, 17, 300, 1200, 1400, 4000, 9000, 1, 64, 1200, 1200, 512, 2, 1350, 33, 800}
+	var sizes []int
+	for _, size := range []int{1, 17, 300, 1200, 1400, 4000, 9000, 1, 64, 1200, 1200, 512, 2, 1350, 33, 800} {
+		if size <= longest {
+			sizes = append(sizes, size)
+		}
+	}
 	sent := make(map[string]bool)
 	for index, size := range sizes {
 		payload := make([]byte, size)

@@ -5,8 +5,11 @@ package constant
 // based on: the configuration follows that one.
 var NextBoxVersion = "unknown"
 
-// TypeMieru is the mieru outbound.
-const TypeMieru = "mieru"
+// The outbounds sing-box does not have.
+const (
+	TypeMieru   = "mieru"
+	TypeJuicity = "juicity"
+)
 
 // V2RayTransportTypeXHTTP is Xray-core's XHTTP (SplitHTTP) transport.
 const V2RayTransportTypeXHTTP = "xhttp"
