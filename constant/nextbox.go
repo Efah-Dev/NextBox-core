@@ -7,8 +7,9 @@ var NextBoxVersion = "unknown"
 
 // The outbounds sing-box does not have.
 const (
-	TypeMieru   = "mieru"
-	TypeJuicity = "juicity"
+	TypeMieru       = "mieru"
+	TypeJuicity     = "juicity"
+	TypeTrustTunnel = "trusttunnel"
 )
 
 // V2RayTransportTypeXHTTP is Xray-core's XHTTP (SplitHTTP) transport.

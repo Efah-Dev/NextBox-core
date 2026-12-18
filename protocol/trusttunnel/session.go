@@ -1,0 +1,117 @@
+package trusttunnel
+
+import (
+	"context"
+	"net"
+	"net/http"
+	"net/url"
+	"time"
+
+	"github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/transport/http2client"
+	E "github.com/sagernet/sing/common/exceptions"
+	M "github.com/sagernet/sing/common/metadata"
+	N "github.com/sagernet/sing/common/network"
+)
+
+// quicSettings are the QUIC options of the outbound, for the HTTP/3 session.
+type quicSettings struct {
+	IdleTimeout             time.Duration
+	KeepAlivePeriod         time.Duration
+	StreamReceiveWindow     uint64
+	ConnectionReceiveWindow uint64
+	MaxConcurrentStreams    int
+	InitialPacketSize       int
+	DisablePathMTUDiscovery bool
+}
+
+// errAuthentication is the endpoint's 407.
+var errAuthentication = E.New("trusttunnel: the endpoint does not accept the user name and password")
+
+// session is the HTTP/2 or HTTP/3 connection to the endpoint.
+type session interface {
+	// open sends a CONNECT for the authority and gives the stream once the
+	// endpoint answered 200.
+	open(ctx context.Context, authority string, application string) (net.Conn, error)
+	setKeepIdleConnections(keep bool)
+	closeIdleConnections()
+	// reset drops the connections to the endpoint; the next open makes new
+	// ones.
+	reset()
+}
+
+func connectRequest(authority string, application string, authorization string) *http.Request {
+	header := make(http.Header)
+	header.Set("User-Agent", userAgent(application))
+	header.Set("Proxy-Authorization", authorization)
+	return &http.Request{
+		Method: http.MethodConnect,
+		URL:    &url.URL{Scheme: "https", Host: authority},
+		Host:   authority,
+		Header: header,
+	}
+}
+
+func statusError(response *http.Response) error {
+	if response.StatusCode == http.StatusProxyAuthRequired {
+		return errAuthentication
+	}
+	return E.New("trusttunnel: the endpoint answered ", response.Status)
+}
+
+// http2Session sends the requests over HTTP/2 connections that sing-box's
+// HTTP/2 client keeps.
+type http2Session struct {
+	client        *http2client.Client
+	authorization string
+}
+
+func newHTTP2Session(dialer N.Dialer, serverAddr M.Socksaddr, tlsConfig tls.Config, authorization string, idleTimeout time.Duration, pingTimeout time.Duration) *http2Session {
+	tlsConfig.SetNextProtos([]string{"h2"})
+	if idleTimeout == 0 {
+		// A connection that stopped answering is found out by a ping after
+		// this long without anything read.
+		idleTimeout = 30 * time.Second
+	}
+	if pingTimeout == 0 {
+		// the health check's time limit in the specification
+		pingTimeout = 7 * time.Second
+	}
+	return &http2Session{
+		client: http2client.NewClient(tls.NewDialer(dialer, tlsConfig), serverAddr, &http.Transport{
+			HTTP2: &http.HTTP2Config{
+				SendPingTimeout: idleTimeout,
+				PingTimeout:     pingTimeout,
+			},
+		}),
+		authorization: authorization,
+	}
+}
+
+func (s *http2Session) open(ctx context.Context, authority string, application string) (net.Conn, error) {
+	connection, _, err := s.client.Acquire(ctx)
+	if err != nil {
+		return nil, err
+	}
+	stream, response, err := connection.RoundTrip(ctx, connectRequest(authority, application, s.authorization))
+	if err != nil {
+		return nil, err
+	}
+	if response.StatusCode != http.StatusOK {
+		stream.Close()
+		return nil, statusError(response)
+	}
+	return stream, nil
+}
+
+func (s *http2Session) setKeepIdleConnections(keep bool) {
+	s.client.SetKeepIdleConnections(keep)
+}
+
+func (s *http2Session) closeIdleConnections() {
+	s.client.CloseIdleConnections()
+}
+
+func (s *http2Session) reset() {
+	s.client.Close()
+}

@@ -111,6 +111,35 @@ the sing-box project: please do not report problems with it there.
   `keep_alive_period`, `initial_packet_size` and so on) and the dial fields
   apply. When the server's limit of streams on a connection is reached,
   further connections are opened.
+- Outbound `trusttunnel`: a client for
+  [TrustTunnel](https://github.com/TrustTunnel/TrustTunnel), the protocol of
+  AdGuard VPN: TCP as CONNECT requests over HTTP/2 or HTTP/3 with Basic
+  credentials, and UDP of all destinations over the one `_udp2` stream.
+  `protocol/trusttunnel` is written for sing-box after the protocol's
+  specification and the endpoint's and client's source. **It has not been run
+  against the real endpoint yet**, which exists for Linux and macOS only: it
+  is checked against the endpoint's own byte samples and against a stand-in
+  written after the same sources (`nextbox/interop/trusttunnel`).
+
+  ```json
+  {
+    "type": "trusttunnel",
+    "server": "vpn.example.com",
+    "server_port": 443,
+    "username": "",
+    "password": "",
+    "upstream_protocol": "http2",
+    "tls": { "enabled": true, "server_name": "vpn.example.com" }
+  }
+  ```
+
+  `tls` is needed. `upstream_protocol` is `http2` or `http3`; `http3`
+  needs a build with `with_quic` and takes sing-box's QUIC fields, and a
+  browser's TLS fingerprint (`utls`) applies to `http2` only. UDP packets
+  carry addresses, so a UDP destination given by name is looked up by
+  sing-box's DNS. Not there: ICMP (`_icmp`), choosing between HTTP/3 and
+  HTTP/2 by itself, and the client random prefix and key of TrustTunnel's
+  rules.
 
 Later changes are added to this list as they are made.
 
