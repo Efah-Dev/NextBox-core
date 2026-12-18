@@ -53,6 +53,38 @@ the sing-box project: please do not report problems with it there.
   a range, `"from-to"`. Once `xmux` is given, what it leaves out is no limit. `auto` is `stream-one` with REALITY and `packet-up`
   otherwise. The HTTP version follows from TLS: HTTP/1.1 without TLS or with
   `alpn` of only `http/1.1`, HTTP/3 with `alpn` of only `h3`, HTTP/2 otherwise.
+- Outbound `mieru`: a client for [mieru](https://github.com/enfein/mieru), over its
+  TCP and UDP transports, with UDP through the node. The protocol is mieru's own
+  code (`github.com/enfein/mieru/v3`, GPL-3.0), used through the API it has for
+  other programs; `protocol/mieru` joins it to sing-box.
+
+  ```json
+  {
+    "type": "mieru",
+    "server": "mieru.example.com",
+    "server_port": 2012,
+    "transport": "tcp",
+    "port_bindings": [
+      { "port": 2012, "transport": "tcp" },
+      { "port_range": "2090-2099", "transport": "udp" }
+    ],
+    "username": "",
+    "password": "",
+    "multiplexing": "low",
+    "handshake_mode": "standard",
+    "mtu": 1400,
+    "traffic_pattern": ""
+  }
+  ```
+
+  `transport` is `tcp` or `udp`, what the server's port speaks. `port_bindings` is
+  for a server with more ports than one: when it is given, `server_port` and
+  `transport` are not used, and each connection to the server goes to one of the
+  ports. `multiplexing` is `off`, `low`, `middle` or `high`; `handshake_mode` is
+  `standard` or `no_wait`; `traffic_pattern` is the encoded pattern of mieru's
+  share links. The dial fields of other outbounds (`detour`, `domain_resolver`,
+  `bind_interface` and so on) apply. mieru's keys follow the clock: the two
+  ends must not be minutes apart.
 
 Later changes are added to this list as they are made.
 

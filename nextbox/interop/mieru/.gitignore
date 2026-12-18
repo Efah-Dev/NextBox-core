@@ -1,0 +1,9 @@
+key.pem
+cert.pem
+*.exe
+*.log
+*.json
+*.bin
+mita.sock
+pattern.txt
+*.out

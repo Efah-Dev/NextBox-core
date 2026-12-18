@@ -106,6 +106,7 @@ func OutboundRegistry() *outbound.Registry {
 	registerQUICOutbounds(registry)
 	registerTailcatOutbound(registry)
 	registerStubForRemovedOutbounds(registry)
+	registerNextBoxOutbounds(registry)
 
 	return registry
 }
