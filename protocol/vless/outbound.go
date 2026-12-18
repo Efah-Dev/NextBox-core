@@ -9,6 +9,7 @@ import (
 	"github.com/sagernet/sing-box/common/dialer"
 	"github.com/sagernet/sing-box/common/mux"
 	"github.com/sagernet/sing-box/common/tls"
+	"github.com/sagernet/sing-box/common/vlessenc"
 	C "github.com/sagernet/sing-box/constant"
 	"github.com/sagernet/sing-box/log"
 	"github.com/sagernet/sing-box/option"
@@ -45,6 +46,7 @@ type Outbound struct {
 	transport       adapter.V2RayClientTransport
 	packetAddr      bool
 	xudp            bool
+	encryption      *vlessenc.ClientInstance // NextBox-core: Xray-core's VLESS encryption
 }
 
 func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.VLESSOutboundOptions) (adapter.Outbound, error) {
@@ -94,6 +96,10 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		default:
 			return nil, E.New("unknown packet encoding: ", *options.PacketEncoding)
 		}
+	}
+	outbound.encryption, err = vlessenc.NewClient(options.Encryption)
+	if err != nil {
+		return nil, err
 	}
 	outbound.client, err = vless.NewClient(options.UUID, options.Flow, logger)
 	if err != nil {
@@ -188,6 +194,20 @@ func (h *Outbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 
 type vlessDialer Outbound
 
+// encrypt puts VLESS encryption (when the outbound has it) over the
+// connection to the server, under the VLESS request. (NextBox-core)
+func (h *vlessDialer) encrypt(conn net.Conn) (net.Conn, error) {
+	if h.encryption == nil {
+		return conn, nil
+	}
+	encrypted, err := h.encryption.Handshake(conn)
+	if err != nil {
+		conn.Close()
+		return nil, E.Cause(err, "VLESS encryption handshake")
+	}
+	return encrypted, nil
+}
+
 func (h *vlessDialer) DialContext(ctx context.Context, network string, destination M.Socksaddr) (net.Conn, error) {
 	ctx, metadata := adapter.ExtendContext(ctx)
 	metadata.Outbound = h.Tag()
@@ -201,6 +221,10 @@ func (h *vlessDialer) DialContext(ctx context.Context, network string, destinati
 	} else {
 		conn, err = h.dialer.DialContext(ctx, N.NetworkTCP, h.serverAddr)
 	}
+	if err != nil {
+		return nil, err
+	}
+	conn, err = h.encrypt(conn)
 	if err != nil {
 		return nil, err
 	}
@@ -245,6 +269,10 @@ func (h *vlessDialer) ListenPacket(ctx context.Context, destination M.Socksaddr)
 	}
 	if err != nil {
 		common.Close(conn)
+		return nil, err
+	}
+	conn, err = h.encrypt(conn)
+	if err != nil {
 		return nil, err
 	}
 	if h.xudp {

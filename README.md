@@ -16,6 +16,9 @@ the sing-box project: please do not report problems with it there.
 
 - The program reports itself as NextBox-core, with its own version (`nextbox/VERSION`)
   and the version of the sing-box source it is based on.
+- VLESS outbound: `encryption`, the VLESS encryption of Xray-core
+  (`mlkem768x25519plus…`). The code in `common/vlessenc` is taken from Xray-core
+  and stays under the Mozilla Public License 2.0 (`common/vlessenc/LICENSE`).
 
 Later changes are added to this list as they are made.
 
