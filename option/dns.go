@@ -20,6 +20,9 @@ type RawDNSOptions struct {
 	Rules          []DNSRule          `json:"rules,omitempty"`
 	Final          string             `json:"final,omitempty" reference:"dns_server"`
 	ReverseMapping bool               `json:"reverse_mapping,omitempty"`
+	// NextBox: the server asked in place of one that does not answer
+	// (tag of a server: tag of its backup; see dns.Client.exchangeWithBackup).
+	Backup map[string]string `json:"backup,omitempty"`
 	DNSClientOptions
 }
 

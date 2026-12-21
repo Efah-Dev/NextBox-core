@@ -116,6 +116,10 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 		},
 		Logger: router.logger,
 	})
+	// NextBox: servers with a backup (checked when the transports are there, see Start)
+	if client, isClient := router.client.(*Client); isClient {
+		client.setBackups(options.Backup, router.transport)
+	}
 	if options.ReverseMapping {
 		router.dnsReverseMapping = common.Must1(freelru.New[netip.Addr, string](1024, maphash.NewHasher[netip.Addr]().Hash32, true))
 	}
@@ -128,6 +132,12 @@ func NewRouter(ctx context.Context, logFactory log.Factory, options option.DNSOp
 }
 
 func (r *Router) Initialize(rules []option.DNSRule) error {
+	if client, isClient := r.client.(*Client); isClient { // NextBox
+		err := client.checkBackups()
+		if err != nil {
+			return err
+		}
+	}
 	r.rawRules = append(r.rawRules[:0], rules...)
 	newRules, _, _, err := r.buildRules(false)
 	if err != nil {

@@ -51,7 +51,9 @@ type Client struct {
 	cache             *freelru.Cache[dnsCacheKey, *dns.Msg]
 	cacheLock         compatible.Map[dnsExchangeKey, chan struct{}]
 	backgroundRefresh compatible.Map[dnsCacheKey, struct{}]
-	failFast          failFast // NextBox
+	failFast          failFast          // NextBox
+	backups           map[string]string // NextBox: tag of a server -> tag of its backup
+	transports        adapter.DNSTransportManager
 }
 
 type ClientOptions struct {
@@ -413,14 +415,7 @@ func (c *Client) Exchange(ctx context.Context, transport adapter.DNSTransport, m
 		return earlyResponse, err
 	}
 	defer operation.release()
-	if options.FailFast {
-		err = c.failFast.check(transport)
-		if err != nil {
-			return nil, err
-		}
-	}
-	response, err := c.exchangeToTransport(operation.ctx, transport, operation.message)
-	c.failFast.note(ctx, c.logger, transport, options, err)
+	response, err := c.exchangeWithBackup(operation.ctx, transport, operation.message, options)
 	if err != nil {
 		return nil, err
 	}
@@ -446,17 +441,7 @@ func (c *Client) ExchangeAsync(ctx context.Context, transport adapter.DNSTranspo
 		}()
 		return
 	}
-	if options.FailFast {
-		failErr := c.failFast.check(transport)
-		if failErr != nil {
-			cancel()
-			operation.release()
-			callback(nil, failErr)
-			return
-		}
-	}
 	finish := func(response *dns.Msg, exchangeErr error) {
-		c.failFast.note(ctx, c.logger, transport, options, exchangeErr)
 		cancel()
 		if exchangeErr != nil {
 			operation.release()
@@ -467,7 +452,18 @@ func (c *Client) ExchangeAsync(ctx context.Context, transport adapter.DNSTranspo
 		operation.release()
 		callback(finishedResponse, finishErr)
 	}
-	c.exchangeToTransportAsync(operation.ctx, transport, operation.message, finish)
+	// NextBox: a query that may be answered by another server, or that must
+	// not wait for one known not to answer, takes the way of Exchange
+	if _, hasBackup := c.backupOf(transport); hasBackup || options.FailFast {
+		go func() {
+			finish(c.exchangeWithBackup(operation.ctx, transport, operation.message, options))
+		}()
+		return
+	}
+	c.exchangeToTransportAsync(operation.ctx, transport, operation.message, func(response *dns.Msg, exchangeErr error) {
+		c.failFast.note(operation.ctx, c.logger, transport, false, "", exchangeErr)
+		finish(response, exchangeErr)
+	})
 }
 
 func (c *Client) Lookup(ctx context.Context, transport adapter.DNSTransport, domain string, options adapter.DNSQueryOptions, responseChecker func(response *dns.Msg) bool) ([]netip.Addr, error) {

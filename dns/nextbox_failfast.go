@@ -31,6 +31,8 @@ type failFast struct {
 	access sync.Mutex
 	until  map[string]time.Time
 	pause  map[string]time.Duration // the last pause of a server that has not answered since
+	// when the log last said that a server and its backups all gave no answer
+	allTold map[string]time.Time
 }
 
 // check tells whether the transport is paused.
@@ -49,10 +51,11 @@ func (f *failFast) check(transport adapter.DNSTransport) error {
 }
 
 // note takes the outcome of a query sent to the transport. An answer (also
-// one saying that the name does not exist) ends a pause; no answer to a
-// FailFast query starts one, unless the asker itself gave up (ctx is the
-// asker's context, with the query's timeout).
-func (f *failFast) note(ctx context.Context, log logger.ContextLogger, transport adapter.DNSTransport, options adapter.DNSQueryOptions, err error) {
+// one saying that the name does not exist) ends a pause; no answer starts
+// one when the query may do without this server (pausable: a FailFast query,
+// or a server with a backup, whose tag is given then), unless the asker
+// itself gave up (ctx is the asker's context, with the query's timeout).
+func (f *failFast) note(ctx context.Context, log logger.ContextLogger, transport adapter.DNSTransport, pausable bool, backup string, err error) {
 	if err != nil {
 		if _, answered := errors.AsType[RcodeError](err); answered {
 			err = nil
@@ -68,7 +71,7 @@ func (f *failFast) note(ctx context.Context, log logger.ContextLogger, transport
 		f.access.Unlock()
 		return
 	}
-	if !options.FailFast || errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
+	if !pausable || errors.Is(err, context.Canceled) || errors.Is(ctx.Err(), context.Canceled) {
 		f.access.Unlock()
 		return
 	}
@@ -88,13 +91,38 @@ func (f *failFast) note(ctx context.Context, log logger.ContextLogger, transport
 	f.pause[tag] = pause
 	f.until[tag] = time.Now().Add(pause)
 	f.access.Unlock()
-	if log != nil {
+	if log == nil {
+		return
+	}
+	if backup != "" {
+		log.Warn("DNS server ", tag, " did not answer (", err, "): its backup ", backup, " is asked for ", pause)
+	} else {
 		log.Warn("DNS server ", tag, " did not answer (", err, "): for ", pause, " the names it would have resolved before routing are left to the outbound")
+	}
+}
+
+// noteAll takes that a server and the backups after it all gave no answer:
+// said in the log, once in failFastPause.
+func (f *failFast) noteAll(log logger.ContextLogger, first, last string, err error) {
+	f.access.Lock()
+	told := f.allTold[first]
+	now := time.Now()
+	if now.Sub(told) < failFastPause {
+		f.access.Unlock()
+		return
+	}
+	if f.allTold == nil {
+		f.allTold = make(map[string]time.Time)
+	}
+	f.allTold[first] = now
+	f.access.Unlock()
+	if log != nil {
+		log.Warn("DNS server ", first, " did not answer, nor did its backup ", last, " (", err, ")")
 	}
 }
 
 func (f *failFast) reset() {
 	f.access.Lock()
-	f.until, f.pause = nil, nil
+	f.until, f.pause, f.allTold = nil, nil, nil
 	f.access.Unlock()
 }

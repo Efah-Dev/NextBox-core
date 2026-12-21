@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.1-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.2-f472b6" alt="NextBox-core version">
   <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.1-5B6678" alt="Based on sing-box 1.15.0-beta.1">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -38,6 +38,7 @@ v1.15.0-beta.1 and is changed only for what NextBox needs; the configuration for
 | TrustTunnel | Outbound `trusttunnel` | A client for [TrustTunnel](https://github.com/TrustTunnel/TrustTunnel), the protocol of AdGuard VPN, over HTTP/2 or HTTP/3 | **Not run against the real endpoint yet**: checked against the specification and the byte samples in the endpoint's source |
 | WARP over MASQUE | Option `cloudflare` of the `masque-client` endpoint | Cloudflare WARP over MASQUE | Run over HTTP/2 with a registered device; **not run over HTTP/3 yet** |
 | Lookups that may fail | Option `ignore_failure` of the route action `resolve` | When the lookup before routing fails, the connection goes on by its name and the outbound resolves it; a DNS server that does not answer is left alone for a while | End-to-end tests with the built core pass (NextBox's tests) |
+| Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
 
 Two changes that are not about protocols:
 
@@ -312,6 +313,37 @@ that needs a lookup stops working, although the proxy server could have resolved
 
 </details>
 
+<details>
+<summary><b>Backup DNS servers</b> (<code>backup</code> in the DNS options)</summary>
+
+When a DNS server of sing-box gives no answer, the query fails: there is nobody else to ask. With a DNS server reached
+through a proxy server that does not get to it, the programs' own DNS requests (a TUN without FakeIP) all go unanswered.
+
+```json
+{
+  "dns": {
+    "servers": [
+      { "type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy" },
+      { "type": "https", "tag": "remote-backup", "server": "8.8.8.8", "detour": "proxy" }
+    ],
+    "backup": { "remote": "remote-backup" }
+  }
+}
+```
+
+- Each entry of `backup` is "tag of a server: tag of its backup"; both must be in `servers`. A backup may have a backup of
+  its own (up to 4 in a row).
+- When a server gives no answer (a timeout, a failed connection), the same query goes to its backup. A server with a backup
+  has 4 seconds at most, and not more than half of the time the query has left.
+- An answer is not asked again elsewhere: one saying that the name does not exist, or that the server failed, is an answer.
+- A server that did not answer is left alone (30 seconds at first, twice as long each time it still does not answer, up to
+  2 minutes); queries go straight to the backup meanwhile. Any answer of the server ends that.
+- The log: `DNS server <tag> did not answer (…): its backup <tag> is asked for 30s` when the backup takes over, and
+  `DNS server <tag> did not answer, nor did its backup <tag>` when the backup gives no answer either (once in 30 seconds).
+- Answers are cached under the server that was asked first.
+
+</details>
+
 ## Building
 
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
@@ -330,7 +362,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.1 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.2 (sing-box 1.15.0-beta.1)
 ```
 
 ## Credits

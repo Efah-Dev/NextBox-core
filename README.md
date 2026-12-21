@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.1-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.2-f472b6" alt="NextBox-core 版本">
   <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.1-5B6678" alt="基于 sing-box 1.15.0-beta.1">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -38,6 +38,7 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | TrustTunnel | 出站 `trusttunnel` | [TrustTunnel](https://github.com/TrustTunnel/TrustTunnel)（AdGuard VPN 的协议）客户端，走 HTTP/2 或 HTTP/3 | **还没有和真实服务端测试过**，只对照了协议文档和服务端源码里的样本 |
 | WARP over MASQUE | 端点 `masque-client` 的 `cloudflare` | 用 MASQUE 连接 Cloudflare WARP | HTTP/2 已用注册设备实测通过；**HTTP/3 还没有实测** |
 | 解析失败不断开连接 | 路由动作 `resolve` 的 `ignore_failure` | 路由前的域名解析失败时，连接按域名继续，由出站自己解析；没有回答的 DNS 服务器会暂停一段时间不再询问 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
+| 备用 DNS 服务器 | DNS 选项里的 `backup` | 一个 DNS 服务器没有回答时，同一个查询改问为它指定的备用服务器 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 
 另外有两处和协议无关的改动：
 
@@ -287,6 +288,34 @@ sing-box 的路由动作 `resolve` 在解析失败时会直接关闭这条连接
 
 </details>
 
+<details>
+<summary><b>备用 DNS 服务器</b>（DNS 选项里的 <code>backup</code>）</summary>
+
+sing-box 的一个 DNS 服务器没有回答时，查询就失败了，没有别的服务器可问。经代理访问的 DNS 在代理服务器连不上它时，
+程序自己发来的 DNS 请求（TUN 不用 FakeIP 时）全部得不到回答。
+
+```json
+{
+  "dns": {
+    "servers": [
+      { "type": "https", "tag": "remote", "server": "1.1.1.1", "detour": "proxy" },
+      { "type": "https", "tag": "remote-backup", "server": "8.8.8.8", "detour": "proxy" }
+    ],
+    "backup": { "remote": "remote-backup" }
+  }
+}
+```
+
+- `backup` 的每一项是「服务器的标签：它的备用服务器的标签」，两个都必须是 `servers` 里有的。备用服务器还可以有自己的备用（最多 4 层）。
+- 服务器没有回答（超时、连接失败）时，同一个查询改问备用服务器。有备用的服务器最多等 4 秒，且不超过这个查询剩余时间的一半。
+- 有回答就不再问别处：回答「域名不存在」或「服务器失败」也算回答。
+- 没有回答的服务器会被暂停询问（30 秒起，仍不回答就加倍，最长 2 分钟），期间查询直接去问备用服务器；它一旦回答，暂停就结束。
+- 日志：开始改问备用时有一行 `DNS server <tag> did not answer (…): its backup <tag> is asked for 30s`；
+  备用也没有回答时有一行 `DNS server <tag> did not answer, nor did its backup <tag>`（30 秒内最多一次）。
+- 回答按原来那个服务器的名义缓存。
+
+</details>
+
 ## 构建
 
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
@@ -302,7 +331,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.1 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.2 (sing-box 1.15.0-beta.1)
 ```
 
 ## 致谢
