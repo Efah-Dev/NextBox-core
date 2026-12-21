@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.0-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.1-f472b6" alt="NextBox-core 版本">
   <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.1-5B6678" alt="基于 sing-box 1.15.0-beta.1">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -37,6 +37,7 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | Juicity | 出站 `juicity` | [Juicity](https://github.com/juicity/juicity) 客户端，基于 QUIC，可转发 UDP | 和 Juicity 自己的服务端互通测试通过 |
 | TrustTunnel | 出站 `trusttunnel` | [TrustTunnel](https://github.com/TrustTunnel/TrustTunnel)（AdGuard VPN 的协议）客户端，走 HTTP/2 或 HTTP/3 | **还没有和真实服务端测试过**，只对照了协议文档和服务端源码里的样本 |
 | WARP over MASQUE | 端点 `masque-client` 的 `cloudflare` | 用 MASQUE 连接 Cloudflare WARP | HTTP/2 已用注册设备实测通过；**HTTP/3 还没有实测** |
+| 解析失败不断开连接 | 路由动作 `resolve` 的 `ignore_failure` | 路由前的域名解析失败时，连接按域名继续，由出站自己解析；没有回答的 DNS 服务器会暂停一段时间不再询问 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 
 另外有两处和协议无关的改动：
 
@@ -259,6 +260,33 @@ IPv6 和 UDP 可用，空闲几分钟后隧道仍然可用，没有注册过的�
 
 </details>
 
+<details>
+<summary><b>解析失败不断开连接</b>（<code>resolve</code> 的 <code>ignore_failure</code>）</summary>
+
+sing-box 的路由动作 `resolve` 在解析失败时会直接关闭这条连接。如果它问的 DNS 要经过代理才能到达，
+而代理服务器自己连不上那个 DNS（比如连不上 `1.1.1.1`），所有需要解析的网站就都打不开了，
+尽管代理服务器本来可以自己解析这些域名。
+
+```json
+{
+  "action": "resolve",
+  "server": "dns-remote",
+  "timeout": "5s",
+  "ignore_failure": true
+}
+```
+
+- 加上 `ignore_failure` 后，解析失败的连接按域名继续匹配后面的规则：按地址判断的规则对它不生效，
+  域名交给出站，由出站（代理服务器）自己解析。
+- 被 DNS 规则拒绝（`reject`）的域名仍然拒绝；发起方已经断开的连接不再继续。
+- 没有回答这类查询的 DNS 服务器会被暂停询问：第一次 30 秒，之后每次仍然没有回答就加倍，最长 2 分钟。
+  暂停期间这类查询立即失败，所以只有最开始的连接会等到超时。只要该服务器回答了任何一次查询（包括回答
+  「域名不存在」），暂停就结束。其它查询（程序自己发来的 DNS 请求）不受影响，照常发送。
+- 开始暂停时日志里有一行 `DNS server <tag> did not answer` 的警告。
+- 建议同时设置 `timeout`，默认的 10 秒对一条等待中的连接来说太长。
+
+</details>
+
 ## 构建
 
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
@@ -274,7 +302,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.0 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.1 (sing-box 1.15.0-beta.1)
 ```
 
 ## 致谢

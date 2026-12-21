@@ -43,6 +43,9 @@ type DNSQueryOptions struct {
 	ClientSubnet           netip.Prefix
 	RemoveClientSubnet     bool
 	DisableReverseMapping  bool
+	// NextBox: a server that did not answer such a query a moment ago is not
+	// asked again for a while; the query fails at once (see dns.failFast).
+	FailFast bool
 }
 
 type RDRCStore interface {

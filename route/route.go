@@ -909,8 +909,17 @@ func (r *Router) actionResolve(ctx context.Context, metadata *adapter.InboundCon
 			RewriteTTL:             action.RewriteTTL,
 			Timeout:                action.Timeout,
 			ClientSubnet:           action.ClientSubnet,
+			FailFast:               action.IgnoreFailure,
 		})
 		if err != nil {
+			// NextBox: with ignore_failure the connection goes on by its name, and
+			// the outbound resolves it (a proxy server does that itself). The
+			// rules that compare addresses do not match it then. A name the DNS
+			// rules reject stays rejected, and so does a connection that is gone.
+			if action.IgnoreFailure && !R.IsRejected(err) && ctx.Err() == nil {
+				r.logger.DebugContext(ctx, "resolve failed, the name is left to the outbound: ", err)
+				return nil
+			}
 			return err
 		}
 		metadata.DestinationAddresses = addresses

@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.0-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.1-f472b6" alt="NextBox-core version">
   <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.1-5B6678" alt="Based on sing-box 1.15.0-beta.1">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -37,6 +37,7 @@ v1.15.0-beta.1 and is changed only for what NextBox needs; the configuration for
 | Juicity | Outbound `juicity` | A client for [Juicity](https://github.com/juicity/juicity), a proxy protocol on QUIC, with UDP through the node | Interoperability tests against Juicity's own server pass |
 | TrustTunnel | Outbound `trusttunnel` | A client for [TrustTunnel](https://github.com/TrustTunnel/TrustTunnel), the protocol of AdGuard VPN, over HTTP/2 or HTTP/3 | **Not run against the real endpoint yet**: checked against the specification and the byte samples in the endpoint's source |
 | WARP over MASQUE | Option `cloudflare` of the `masque-client` endpoint | Cloudflare WARP over MASQUE | Run over HTTP/2 with a registered device; **not run over HTTP/3 yet** |
+| Lookups that may fail | Option `ignore_failure` of the route action `resolve` | When the lookup before routing fails, the connection goes on by its name and the outbound resolves it; a DNS server that does not answer is left alone for a while | End-to-end tests with the built core pass (NextBox's tests) |
 
 Two changes that are not about protocols:
 
@@ -283,6 +284,34 @@ stand-in endpoint.
 
 </details>
 
+<details>
+<summary><b>Lookups that may fail</b> (option <code>ignore_failure</code> of <code>resolve</code>)</summary>
+
+sing-box's route action `resolve` closes the connection when the lookup fails. If the DNS server it asks is
+reached through a proxy, and the proxy server does not get to that DNS server (to `1.1.1.1`, say), every site
+that needs a lookup stops working, although the proxy server could have resolved those names itself.
+
+```json
+{
+  "action": "resolve",
+  "server": "dns-remote",
+  "timeout": "5s",
+  "ignore_failure": true
+}
+```
+
+- With `ignore_failure`, a connection whose lookup failed goes on to the following rules by its name: rules that
+  compare addresses do not match it, and the name is handed to the outbound, which resolves it (a proxy server does).
+- A name that the DNS rules reject stays rejected; a connection whose client is gone is not continued.
+- A DNS server that did not answer such a query is left alone: for 30 seconds at first, twice as long each time
+  it still does not answer, up to 2 minutes. Such queries fail at once meanwhile, so only the first connections
+  wait for the timeout. Any answer of that server (also one saying that the name does not exist) ends the pause.
+  Other queries (DNS requests of the programs themselves) are not affected and are sent as ever.
+- When a pause starts, the log has a warning `DNS server <tag> did not answer`.
+- Set `timeout` as well: the default of 10 seconds is long for a connection that is waiting.
+
+</details>
+
 ## Building
 
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
@@ -301,7 +330,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.0 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.1 (sing-box 1.15.0-beta.1)
 ```
 
 ## Credits

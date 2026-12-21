@@ -51,6 +51,7 @@ type Client struct {
 	cache             *freelru.Cache[dnsCacheKey, *dns.Msg]
 	cacheLock         compatible.Map[dnsExchangeKey, chan struct{}]
 	backgroundRefresh compatible.Map[dnsCacheKey, struct{}]
+	failFast          failFast // NextBox
 }
 
 type ClientOptions struct {
@@ -412,7 +413,14 @@ func (c *Client) Exchange(ctx context.Context, transport adapter.DNSTransport, m
 		return earlyResponse, err
 	}
 	defer operation.release()
+	if options.FailFast {
+		err = c.failFast.check(transport)
+		if err != nil {
+			return nil, err
+		}
+	}
 	response, err := c.exchangeToTransport(operation.ctx, transport, operation.message)
+	c.failFast.note(ctx, c.logger, transport, options, err)
 	if err != nil {
 		return nil, err
 	}
@@ -438,7 +446,17 @@ func (c *Client) ExchangeAsync(ctx context.Context, transport adapter.DNSTranspo
 		}()
 		return
 	}
+	if options.FailFast {
+		failErr := c.failFast.check(transport)
+		if failErr != nil {
+			cancel()
+			operation.release()
+			callback(nil, failErr)
+			return
+		}
+	}
 	finish := func(response *dns.Msg, exchangeErr error) {
+		c.failFast.note(ctx, c.logger, transport, options, exchangeErr)
 		cancel()
 		if exchangeErr != nil {
 			operation.release()
@@ -498,6 +516,7 @@ func (c *Client) Lookup(ctx context.Context, transport adapter.DNSTransport, dom
 }
 
 func (c *Client) ClearCache() {
+	c.failFast.reset()
 	if c.cache != nil {
 		c.cache.Purge()
 	}

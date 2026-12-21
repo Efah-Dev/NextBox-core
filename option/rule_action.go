@@ -307,6 +307,9 @@ type RouteActionResolve struct {
 	DisableOptimisticCache bool                  `json:"disable_optimistic_cache,omitempty"`
 	RewriteTTL             *uint32               `json:"rewrite_ttl,omitempty"`
 	ClientSubnet           *badoption.Prefixable `json:"client_subnet,omitempty"`
+	// NextBox: a lookup that fails leaves the name to the outbound instead of
+	// closing the connection (see route.actionResolve).
+	IgnoreFailure bool `json:"ignore_failure,omitempty"`
 }
 
 type DNSRouteActionPredefined struct {
