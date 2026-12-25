@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.2-f472b6" alt="NextBox-core 版本">
-  <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.1-5B6678" alt="基于 sing-box 1.15.0-beta.1">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.3-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.6-5B6678" alt="基于 sing-box 1.15.0-beta.6">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
 </p>
@@ -20,7 +20,7 @@
 </p>
 
 NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始使用的代理内核。
-它是 [sing-box](https://github.com/SagerNet/sing-box) 的修改版：源码导入自 sing-box v1.15.0-beta.1，
+它是 [sing-box](https://github.com/SagerNet/sing-box) 的修改版：源码导入自 sing-box v1.15.0-beta.6，
 只改动 NextBox 需要的部分，配置格式和 sing-box 完全一样。sing-box 是 nekohasekai 和 sing-box
 贡献者们开发的通用代理平台。
 
@@ -321,17 +321,17 @@ sing-box 的一个 DNS 服务器没有回答时，查询就失败了，没有别
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.1 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.0 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.3 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` 是 Juicity、TrustTunnel 的 HTTP/3 和 XHTTP 的 HTTP/3 所需要的；`with_utls` 是 REALITY 和 TLS 指纹所需要的。
-- 两个 `-X` 分别写入所基于的 sing-box 版本和 NextBox-core 自己的版本（`nextbox/VERSION`）。
+- 两个 `-X` 分别写入所基于的 sing-box 版本（`nextbox/UPSTREAM`）和 NextBox-core 自己的版本（`nextbox/VERSION`）。
 - 模块路径仍然是 `github.com/sagernet/sing-box`，这样导入的源码不用改动。
 
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.2 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.3 (sing-box 1.15.0-beta.6)
 ```
 
 ## 致谢

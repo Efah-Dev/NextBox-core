@@ -174,10 +174,9 @@ func applyCloudflare(options *option.MASQUEClientEndpointOptions) (*cloudflarePr
 		if options.HTTP2ConnectMode == "" {
 			options.HTTP2ConnectMode = "plain"
 		}
-		if options.CapsuleIncludeContextID == nil {
-			include := false
-			options.CapsuleIncludeContextID = &include
-		}
+		// (sing-box 1.15.0-beta.5 renamed capsule_include_context_id to
+		// disable_capsule_context_id and turned its meaning round)
+		options.DisableCapsuleContextID = true
 		setHeader("Cf-Connect-Proto", options.Protocol)
 		setHeader("Pq-Enabled", "false")
 	}

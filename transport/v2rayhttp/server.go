@@ -63,7 +63,7 @@ func NewServer(ctx context.Context, logger logger.ContextLogger, options option.
 			return log.ContextWithNewID(ctx)
 		},
 	}
-	badhttp.ConfigureHTTP2(server.httpServer, false)
+	badhttp.ConfigureHTTP2(server.httpServer)
 	return server, nil
 }
 
@@ -135,7 +135,7 @@ func (s *Server) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
 		flusher := writer.(http.Flusher)
 		flusher.Flush()
 		done := make(chan struct{})
-		conn := NewHTTP2Wrapper(&ServerHTTPConn{
+		conn := NewHTTP2Wrapper(request.Context(), &ServerHTTPConn{
 			HTTP2Conn:  NewHTTPConn(request.Body, writer),
 			Controller: http.NewResponseController(writer),
 		})

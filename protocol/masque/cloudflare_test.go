@@ -224,7 +224,7 @@ func TestCloudflareDefaults(t *testing.T) {
 	}
 	if !profile.http3 || options.Version != 3 || !options.DisableVersionFallback || options.Protocol != "cf-connect-ip" || options.Path != "/" ||
 		options.TLS.ServerName != "consumer-masque.cloudflareclient.com" || len(profile.endpointKey) != 32 || len(options.TLS.CertificatePublicKeySHA256) != 0 || options.TLS.Insecure ||
-		options.HTTP2ConnectMode != "" || options.CapsuleIncludeContextID != nil || len(options.Headers) != 1 {
+		options.HTTP2ConnectMode != "" || options.DisableCapsuleContextID || len(options.Headers) != 1 {
 		t.Errorf("HTTP/3: %+v, TLS %+v", options, *options.TLS)
 	}
 	made := profile.clientOptions(transportHTTP.ClientOptions{})
@@ -240,7 +240,7 @@ func TestCloudflareDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	headers := options.Headers.Build()
-	if profile.http3 || options.DisableVersionFallback || options.HTTP2ConnectMode != "plain" || options.CapsuleIncludeContextID == nil || *options.CapsuleIncludeContextID ||
+	if profile.http3 || options.DisableVersionFallback || options.HTTP2ConnectMode != "plain" || !options.DisableCapsuleContextID ||
 		headers.Get("Cf-Connect-Proto") != "cf-connect-ip" || headers.Get("Pq-Enabled") != "false" || headers.Get("Host") != "cloudflareaccess.com" ||
 		len(options.TLS.ALPN) != 1 || options.TLS.ALPN[0] != "h2" {
 		t.Errorf("HTTP/2: %+v, TLS %+v", options, *options.TLS)

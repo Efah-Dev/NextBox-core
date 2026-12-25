@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"time"
 
 	"github.com/sagernet/sing-box/common/tls"
@@ -70,6 +71,14 @@ func statusError(response *http.Response) error {
 	return &answerError{"trusttunnel: the endpoint answered " + response.Status}
 }
 
+// statusCodeError is statusError for an answer of which only the code is known.
+func statusCodeError(code int) error {
+	if code == http.StatusProxyAuthRequired {
+		return errAuthentication
+	}
+	return &answerError{"trusttunnel: the endpoint answered " + strconv.Itoa(code) + " " + http.StatusText(code)}
+}
+
 // http2Session sends the requests over HTTP/2 connections that sing-box's
 // HTTP/2 client keeps.
 type http2Session struct {
@@ -89,28 +98,36 @@ func newHTTP2Session(dialer N.Dialer, serverAddr M.Socksaddr, tlsConfig tls.Conf
 		pingTimeout = 7 * time.Second
 	}
 	return &http2Session{
-		client: http2client.NewClient(tls.NewDialer(dialer, tlsConfig), serverAddr, &http.Transport{
-			HTTP2: &http.HTTP2Config{
-				SendPingTimeout: idleTimeout,
-				PingTimeout:     pingTimeout,
-			},
-		}),
+		client: http2client.NewClient(http2client.Config{
+			SendPingTimeout: idleTimeout,
+			PingTimeout:     pingTimeout,
+		}, http2client.NewDialFunc(tls.NewDialer(dialer, tlsConfig), serverAddr)),
 		authorization: authorization,
 	}
 }
 
 func (s *http2Session) open(ctx context.Context, authority string, application string) (net.Conn, error) {
-	connection, _, err := s.client.Acquire(ctx)
+	request := connectRequest(authority, application, s.authorization)
+	header, err := http2client.NewHeader(request.Header)
 	if err != nil {
 		return nil, err
 	}
-	stream, response, err := connection.RoundTrip(ctx, connectRequest(authority, application, s.authorization))
+	stream, _, err := s.client.Open(ctx, http2client.Request{
+		Method:    http.MethodConnect,
+		Authority: authority,
+		Header:    header,
+	})
 	if err != nil {
 		return nil, err
 	}
-	if response.StatusCode != http.StatusOK {
+	// the endpoint's answer: anything but 200 ends the stream
+	err = stream.WaitResponse(ctx)
+	if err != nil {
 		stream.Close()
-		return nil, statusError(response)
+		if status, isStatus := err.(http2client.StatusError); isStatus {
+			return nil, statusCodeError(int(status))
+		}
+		return nil, err
 	}
 	return stream, nil
 }

@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.2-f472b6" alt="NextBox-core version">
-  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.1-5B6678" alt="Based on sing-box 1.15.0-beta.1">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.3-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.6-5B6678" alt="Based on sing-box 1.15.0-beta.6">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
 </p>
@@ -22,7 +22,7 @@
 NextBox-core is the proxy core [NextBox](https://github.com/Efah-Dev/NextBox) uses from version 3.0 on.
 It is a modified version of [sing-box](https://github.com/SagerNet/sing-box), the universal proxy
 platform by nekohasekai and the sing-box contributors. Its source was imported from sing-box
-v1.15.0-beta.1 and is changed only for what NextBox needs; the configuration format is sing-box's.
+v1.15.0-beta.6 and is changed only for what NextBox needs; the configuration format is sing-box's.
 
 > **NextBox-core is not sing-box.** It is not affiliated with, endorsed by or supported by the
 > sing-box project. Please report problems with NextBox-core in this repository, not there.
@@ -349,20 +349,20 @@ through a proxy server that does not get to it, the programs' own DNS requests (
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.1 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.0 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.3 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` is what Juicity, TrustTunnel over HTTP/3 and XHTTP over HTTP/3 need; `with_utls` is
   what REALITY and TLS fingerprints need.
-- The two `-X` values are the sing-box version it is based on and NextBox-core's own version
-  (`nextbox/VERSION`).
+- The two `-X` values are the sing-box version it is based on (`nextbox/UPSTREAM`) and
+  NextBox-core's own version (`nextbox/VERSION`).
 - The module path is still `github.com/sagernet/sing-box`, so that the imported source stays as
   it is.
 
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.2 (sing-box 1.15.0-beta.1)
+NextBox-core version 1.0.3 (sing-box 1.15.0-beta.6)
 ```
 
 ## Credits

@@ -109,7 +109,7 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 				return n.ctx
 			},
 		}
-		badhttp.ConfigureHTTP2(n.httpServer, true)
+		badhttp.ConfigureHTTP2(n.httpServer)
 		listener := net.Listener(tcpListener)
 		if n.tlsConfig != nil {
 			if len(n.tlsConfig.NextProtos()) == 0 {
@@ -143,8 +143,12 @@ func (n *Inbound) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 }
 
 func (n *Inbound) ServeHTTP(writer http.ResponseWriter, request *http.Request) {
+	if request.Method == http.MethodGet || request.Method == http.MethodHead {
+		http.NotFound(writer, request)
+		return
+	}
 	ctx := log.ContextWithNewID(request.Context())
-	if request.Method != "CONNECT" {
+	if request.Method != http.MethodConnect {
 		rejectHTTP(writer, http.StatusBadRequest)
 		n.badRequest(ctx, request, E.New("not CONNECT request"))
 		return
@@ -226,7 +230,7 @@ func (n *Inbound) newConnection(ctx context.Context, waitForClose bool, conn net
 		n.router.RouteConnectionEx(ctx, conn, metadata, nil)
 	} else {
 		done := make(chan struct{})
-		wrapper := v2rayhttp.NewHTTP2Wrapper(conn)
+		wrapper := v2rayhttp.NewHTTP2Wrapper(ctx, conn)
 		n.router.RouteConnectionEx(ctx, wrapper, metadata, N.OnceClose(func(it error) {
 			close(done)
 		}))
