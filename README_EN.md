@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.3-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.4-f472b6" alt="NextBox-core version">
   <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.6-5B6678" alt="Based on sing-box 1.15.0-beta.6">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -39,6 +39,8 @@ v1.15.0-beta.6 and is changed only for what NextBox needs; the configuration for
 | WARP over MASQUE | Option `cloudflare` of the `masque-client` endpoint | Cloudflare WARP over MASQUE | Run over HTTP/2 with a registered device; **not run over HTTP/3 yet** |
 | Lookups that may fail | Option `ignore_failure` of the route action `resolve` | When the lookup before routing fails, the connection goes on by its name and the outbound resolves it; a DNS server that does not answer is left alone for a while | End-to-end tests with the built core pass (NextBox's tests) |
 | Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
+| Ping for HTTPS proxies | `keep_alive_period` and `idle_timeout` of the HTTP outbound | An HTTP proxy over TLS carries every connection on one HTTP/2 connection; it is now pinged after 15 seconds of silence and replaced when no answer comes within 10. A negative `keep_alive_period` turns the ping off | Stall tests with the built core pass: back after 25 seconds, never with the ping off |
+| Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay | Stall tests with the built core pass |
 
 Two changes that are not about protocols:
 
@@ -349,7 +351,7 @@ through a proxy server that does not get to it, the programs' own DNS requests (
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.3 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` is what Juicity, TrustTunnel over HTTP/3 and XHTTP over HTTP/3 need; `with_utls` is
@@ -362,7 +364,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.3 (sing-box 1.15.0-beta.6)
+NextBox-core version 1.0.4 (sing-box 1.15.0-beta.6)
 ```
 
 ## Credits

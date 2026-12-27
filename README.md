@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.3-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.4-f472b6" alt="NextBox-core 版本">
   <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.6-5B6678" alt="基于 sing-box 1.15.0-beta.6">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -39,6 +39,8 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | WARP over MASQUE | 端点 `masque-client` 的 `cloudflare` | 用 MASQUE 连接 Cloudflare WARP | HTTP/2 已用注册设备实测通过；**HTTP/3 还没有实测** |
 | 解析失败不断开连接 | 路由动作 `resolve` 的 `ignore_failure` | 路由前的域名解析失败时，连接按域名继续，由出站自己解析；没有回答的 DNS 服务器会暂停一段时间不再询问 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 | 备用 DNS 服务器 | DNS 选项里的 `backup` | 一个 DNS 服务器没有回答时，同一个查询改问为它指定的备用服务器 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
+| HTTPS 代理的心跳 | HTTP 出站的 `keep_alive_period`、`idle_timeout` | 走 TLS 的 HTTP 代理把所有连接合并在一条 HTTP/2 连接上；现在默认每空闲 15 秒探测一次，10 秒没有回应就换一条新连接。`keep_alive_period` 写负值可关闭 | 用编译出的内核做断流测试通过：25 秒恢复，关闭后不恢复 |
+| 只重置代理连接 | Clash API `DELETE /connections?scope=proxy` | 关闭经过代理的连接，并让各出站丢掉到服务器的旧连接；直连的连接不受影响 | 用编译出的内核做断流测试通过 |
 
 另外有两处和协议无关的改动：
 
@@ -321,7 +323,7 @@ sing-box 的一个 DNS 服务器没有回答时，查询就失败了，没有别
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.3 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` 是 Juicity、TrustTunnel 的 HTTP/3 和 XHTTP 的 HTTP/3 所需要的；`with_utls` 是 REALITY 和 TLS 指纹所需要的。
@@ -331,7 +333,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.3 (sing-box 1.15.0-beta.6)
+NextBox-core version 1.0.4 (sing-box 1.15.0-beta.6)
 ```
 
 ## 致谢

@@ -21,10 +21,10 @@ import (
 	"github.com/gofrs/uuid/v5"
 )
 
-func connectionRouter(ctx context.Context, network adapter.NetworkManager, trafficManager *trafficcontrol.Manager) http.Handler {
+func connectionRouter(ctx context.Context, network adapter.NetworkManager, trafficManager *trafficcontrol.Manager, server *Server) http.Handler {
 	r := chi.NewRouter()
 	r.Get("/", getConnections(ctx, trafficManager))
-	r.Delete("/", closeAllConnections(ctx, network, trafficManager))
+	r.Delete("/", closeAllConnections(ctx, network, trafficManager, server))
 	r.Delete("/{id}", closeConnection(trafficManager))
 	return r
 }
@@ -170,8 +170,15 @@ func closeConnection(trafficManager *trafficcontrol.Manager) func(w http.Respons
 	}
 }
 
-func closeAllConnections(ctx context.Context, network adapter.NetworkManager, trafficManager *trafficcontrol.Manager) func(w http.ResponseWriter, r *http.Request) {
+func closeAllConnections(ctx context.Context, network adapter.NetworkManager, trafficManager *trafficcontrol.Manager, server *Server) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		// NextBox-core: DELETE /connections?scope=proxy closes only what leaves
+		// through a proxy; the direct connections and the network stay as they are.
+		if r.URL.Query().Get("scope") == "proxy" {
+			closed := trafficManager.ResetProxied(ctx, server.outbound.Outbounds(), server.endpoint.Endpoints())
+			render.JSON(w, r, render.M{"closed": closed})
+			return
+		}
 		trafficManager.CloseAllConnections()
 		network.ResetNetwork(ctx)
 		render.NoContent(w, r)

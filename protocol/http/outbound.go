@@ -49,7 +49,7 @@ func NewOutbound(ctx context.Context, router adapter.Router, logger log.ContextL
 		Version:                    http.ResolveVersion(options.Version, options.Path, headers.Get("Host")),
 		DisableVersionFallback:     options.DisableVersionFallback,
 		ConnectionRotationInterval: time.Duration(options.ConnectionRotationInterval),
-		HTTP2Options:               options.HTTP2Options,
+		HTTP2Options:               withDefaultPing(options.HTTP2Options),
 		HTTP3Options:               options.HTTP3Options,
 	})
 	if err != nil {
