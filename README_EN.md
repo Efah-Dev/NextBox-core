@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.4-f472b6" alt="NextBox-core version">
-  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.6-5B6678" alt="Based on sing-box 1.15.0-beta.6">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.5-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.7-5B6678" alt="Based on sing-box 1.15.0-beta.7">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
 </p>
@@ -22,7 +22,7 @@
 NextBox-core is the proxy core [NextBox](https://github.com/Efah-Dev/NextBox) uses from version 3.0 on.
 It is a modified version of [sing-box](https://github.com/SagerNet/sing-box), the universal proxy
 platform by nekohasekai and the sing-box contributors. Its source was imported from sing-box
-v1.15.0-beta.6 and is changed only for what NextBox needs; the configuration format is sing-box's.
+v1.15.0-beta.7 and is changed only for what NextBox needs; the configuration format is sing-box's.
 
 > **NextBox-core is not sing-box.** It is not affiliated with, endorsed by or supported by the
 > sing-box project. Please report problems with NextBox-core in this repository, not there.
@@ -41,6 +41,7 @@ v1.15.0-beta.6 and is changed only for what NextBox needs; the configuration for
 | Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
 | Ping for HTTPS proxies | `keep_alive_period` and `idle_timeout` of the HTTP outbound | An HTTP proxy over TLS carries every connection on one HTTP/2 connection; it is now pinged after 15 seconds of silence and replaced when no answer comes within 10. A negative `keep_alive_period` turns the ping off | Stall tests with the built core pass: back after 25 seconds, never with the ping off |
 | Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay | Stall tests with the built core pass |
+| AmneziaWG | `amnezia` of the WireGuard endpoint | Makes a WireGuard endpoint send and receive as [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) does: other numbers for the message types (H1–H4), random bytes in front of the messages (S1–S4), junk and signature packets before a handshake (Jc, I1–I5) | Interop tests against amneziawg-go 3.1 pass; the options of AmneziaWG 3 that need the server's part (header protection, random trailers) are not supported |
 
 Two changes that are not about protocols:
 
@@ -346,12 +347,59 @@ through a proxy server that does not get to it, the programs' own DNS requests (
 
 </details>
 
+<details>
+<summary><b>AmneziaWG</b> (<code>amnezia</code> of the WireGuard endpoint)</summary>
+
+AmneziaWG is WireGuard in disguise: keys, handshake and encryption stay as they are, only the look of every packet
+changes, so that it is not easily told to be WireGuard. The server must be AmneziaWG, and S1–S4 and H1–H4 must be the
+same on both sides.
+
+```json
+{
+  "endpoints": [
+    {
+      "type": "wireguard",
+      "tag": "awg",
+      "address": ["10.8.1.2/32"],
+      "private_key": "…",
+      "peers": [{ "address": "example.com", "port": 51820, "public_key": "…" }],
+      "amnezia": {
+        "jc": 4, "jmin": 40, "jmax": 70,
+        "s1": 15, "s2": 68, "s3": 0, "s4": 0,
+        "h1": "1020325451", "h2": "3288052141-3288052200", "h3": "1766607858", "h4": "2528465083",
+        "i1": "<b 0x0d0a0d0a><r 32><t>"
+      }
+    }
+  ]
+}
+```
+
+- `jc`, `jmin`, `jmax`: before every handshake `jc` junk packets go out, each of `jmin` to `jmax` random bytes. They
+  concern this side only; the server need not have the same.
+- `s1`–`s4`: how many random bytes go in front of a handshake initiation, a handshake response, a cookie reply and a
+  transport packet.
+- `h1`–`h4`: the numbers that stand for these four kinds of message. Written as text: one number (`"1234"`) or a range (`"from-to"`, out of
+  which every packet takes one). The four must not overlap; left out they are WireGuard's own 1, 2, 3, 4.
+- `i1`–`i5`: signature packets sent before a handshake, ahead of the junk, each a row of tags: `<b 0x…>` given bytes,
+  `<r n>` n random bytes, `<rc n>` n random letters, `<rd n>` n random digits, `<t>` the time (4 bytes), `<c>` the
+  number of packets sent so far (8 bytes). They concern this side only.
+- Not together with `listen_port`. A peer's `reserved` goes only with junk and signature packets (a WARP node
+  with junk, say); with `s1`–`s4` or `h1`–`h4` there can be no `reserved`.
+- Without an `mtu` of its own, the default MTU makes room for `s4` (down to 1280).
+- Signature packets are read as loosely as AmneziaWG reads them: what is between the tags and a tag's further
+  values are passed over, `<d>` and `<ds>` make nothing, `<dz n>` is n bytes of zero.
+- The options of AmneziaWG 3 that need the server's part are not supported: header protection
+  (HeaderProtectionKey), random trailers (RandomTrailers), relays.
+- With every value at WireGuard's own, the endpoint is plain WireGuard.
+
+</details>
+
 ## Building
 
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.6 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` is what Juicity, TrustTunnel over HTTP/3 and XHTTP over HTTP/3 need; `with_utls` is
@@ -360,11 +408,14 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
   NextBox-core's own version (`nextbox/VERSION`).
 - The module path is still `github.com/sagernet/sing-box`, so that the imported source stays as
   it is.
+- On Windows the TUN needs `wintun.dll` next to the program (since sing-box 1.15.0-beta.7 it is no longer
+  inside the program, and its checksum is verified): `go run ./cmd/internal/stage_wintun amd64 <output directory>`
+  puts it there with its licence.
 
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.4 (sing-box 1.15.0-beta.6)
+NextBox-core version 1.0.5 (sing-box 1.15.0-beta.7)
 ```
 
 ## Credits

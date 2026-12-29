@@ -19,6 +19,7 @@ import (
 	"github.com/sagernet/sing-box/option"
 	"github.com/sagernet/sing-box/service/oomkiller"
 	"github.com/sagernet/sing-box/service/powerreport"
+	"github.com/sagernet/sing-box/transport/amneziawg"
 	"github.com/sagernet/sing-box/transport/device"
 	"github.com/sagernet/sing-tun"
 	"github.com/sagernet/sing-tun/gtcpip/header"
@@ -27,6 +28,7 @@ import (
 	"github.com/sagernet/sing/common"
 	"github.com/sagernet/sing/common/buf"
 	"github.com/sagernet/sing/common/bufio"
+	"github.com/sagernet/sing/common/control"
 	E "github.com/sagernet/sing/common/exceptions"
 	"github.com/sagernet/sing/common/logger"
 	M "github.com/sagernet/sing/common/metadata"
@@ -58,9 +60,13 @@ type Endpoint struct {
 	logger         logger.ContextLogger
 	localAddresses []netip.Prefix
 	system         bool
+	onDemand       bool
+	suspended      atomic.Bool
 	network        adapter.NetworkManager
 	outboundDialer N.Dialer
 	udpDialer      *dialer.DefaultDialer
+	amnezia        *amneziawg.Codec // NextBox-core, see nextbox_amnezia.go
+	watchBind      bool
 	privateKey     [32]byte
 	listenPort     uint16
 	workers        int
@@ -75,8 +81,6 @@ type Endpoint struct {
 	pauseCallback  *list.Element[pause.Callback]
 	stateAccess    sync.Mutex
 	active         bool
-	idle           atomic.Bool
-	onDemand       bool
 	bindAccess     sync.Mutex
 	started        atomic.Bool
 }
@@ -109,7 +113,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		Context: ctx,
 		Options: options.DialerOptions,
 		RemoteIsDomain: common.Any(options.Peers, func(it option.WireGuardPeer) bool {
-			return !M.ParseAddr(it.Address).IsValid()
+			return it.Address != "" && !M.ParseAddr(it.Address).IsValid()
 		}),
 		ResolverOnDetour: true,
 	})
@@ -122,6 +126,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		if err != nil {
 			return nil, err
 		}
+		ep.watchBind = options.NetNs != "" || ep.udpDialer.BindInterface() != ""
 	}
 	if options.PrivateKey == "" {
 		return nil, E.New("missing private key")
@@ -188,6 +193,10 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 		}
 		ep.peers = append(ep.peers, peer)
 	}
+	ep.amnezia, err = newAmneziaCodec(options, ep.privateKey, ep.peers) // NextBox-core
+	if err != nil {
+		return nil, err
+	}
 	var allowedPrefixBuilder netipx.IPSetBuilder
 	for _, peer := range ep.peers {
 		for _, prefix := range peer.options.AllowedIPs {
@@ -207,6 +216,9 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 	mtu := options.MTU
 	if mtu == 0 {
 		mtu = 1408
+		// NextBox-core: AmneziaWG's padding in front of every transport
+		// packet (s4) comes on top, see nextbox_amnezia.go
+		mtu -= amneziaOverhead(options.Amnezia)
 	}
 	networkManager := service.FromContext[adapter.NetworkManager](ctx)
 	ep.network = networkManager
@@ -294,10 +306,17 @@ func (w *Endpoint) newLink(wgDevice *wireguard.Device[struct{}]) *udp.Link[struc
 			return w.dnsRouter.Lookup(ctx, domain, w.outboundDialer.(dialer.ResolveDialer).QueryOptions())
 		},
 	}
-	if w.udpDialer == nil {
-		return udp.NewDetourLink(w.ctx, wgDevice, options, w.outboundDialer)
+	if w.amnezia != nil {
+		// NextBox-core: AmneziaWG's packets are rewritten on their way to and
+		// from the socket, so the sockets are opened through the codec.
+		options.UDPDetour = amneziawg.NewDialer(w.outboundDialer, w.amnezia)
+		return udp.NewLink(w.ctx, wgDevice, options, w.listenPort)
 	}
-	options.Listener = w.udpDialer
+	if w.udpDialer == nil {
+		options.UDPDetour = w.outboundDialer
+		return udp.NewLink(w.ctx, wgDevice, options, w.listenPort)
+	}
+	options.UDPListener = w.udpDialer
 	powerManager := service.FromContext[*powerreport.Manager](w.ctx)
 	if powerManager != nil {
 		recorder := powerManager.Recorder()
@@ -329,11 +348,11 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 		scope.Add(w.close)
 	case adapter.StartStateStart:
 		if w.system && !w.hasDomainPeer {
-			return w.start()
+			return w.start(scope)
 		}
 	case adapter.StartStatePostStart:
 		if !w.system || w.hasDomainPeer {
-			err := w.start()
+			err := w.start(scope)
 			if err != nil {
 				return err
 			}
@@ -349,7 +368,38 @@ func (w *Endpoint) Start(stage adapter.StartStage, scope *adapter.Scope) error {
 	return nil
 }
 
-func (w *Endpoint) start() error {
+func (w *Endpoint) start(scope *adapter.Scope) error {
+	if w.watchBind {
+		ctx := scope.Context()
+		finder, monitor, err := w.udpDialer.InterfaceFinder(ctx)
+		if err != nil {
+			return err
+		}
+		if name := w.udpDialer.BindInterface(); name != "" {
+			bound := func(interfaces []control.Interface) control.Interface {
+				return common.Find(interfaces, func(it control.Interface) bool { return it.Name == name })
+			}
+			var previous common.TypedValue[control.Interface]
+			previous.Store(bound(finder.Interfaces()))
+			element := finder.RegisterInterfaceUpdateCallback(func(interfaces []control.Interface) {
+				current := bound(interfaces)
+				if !previous.Swap(current).Equals(current) {
+					go w.updateBind(ctx)
+				}
+			})
+			scope.Add(func() error {
+				finder.UnregisterInterfaceUpdateCallback(element)
+				return nil
+			})
+		} else {
+			element := monitor.RegisterCallback(func(*control.Interface, int) { go w.updateBind(ctx) })
+			scope.Add(func() error {
+				monitor.UnregisterCallback(element)
+				return nil
+			})
+		}
+	}
+	w.suspended.Store(w.onDemand)
 	err := w.device.Start()
 	if err != nil {
 		return err
@@ -360,7 +410,7 @@ func (w *Endpoint) start() error {
 	if w.pause != nil {
 		w.pauseCallback = w.pause.RegisterCallback(w.onPauseUpdated)
 	}
-	if w.pause == nil || !w.pause.IsNetworkPaused() {
+	if !w.suspended.Load() && (w.pause == nil || !w.pause.IsNetworkPaused()) {
 		err = w.link.Start()
 		if err != nil {
 			return err
@@ -392,7 +442,7 @@ func (w *Endpoint) MultiplexEnabled() bool {
 }
 
 func (w *Endpoint) InterfaceUpdated(ctx context.Context) {
-	if !w.started.Load() {
+	if w.watchBind || !w.started.Load() {
 		return
 	}
 	go w.updateBind(ctx)
@@ -403,44 +453,21 @@ func (w *Endpoint) OnDemand() bool {
 }
 
 func (w *Endpoint) SetKeepIdleConnections(keep bool) {
-	w.setIdle(!keep)
-}
-
-func (w *Endpoint) setIdle(idle bool) {
 	w.stateAccess.Lock()
 	defer w.stateAccess.Unlock()
-	if !w.active {
+	suspended := !keep
+	if !w.active || w.suspended.Load() == suspended {
 		return
 	}
-	if idle {
-		if !w.idle.Swap(true) {
-			w.link.Suspend()
-		}
-	} else {
-		w.resumeLocked()
-	}
-}
-
-func (w *Endpoint) resume() {
-	if !w.idle.Load() {
-		return
-	}
-	w.stateAccess.Lock()
-	defer w.stateAccess.Unlock()
-	if !w.active {
-		return
-	}
-	w.resumeLocked()
-}
-
-func (w *Endpoint) resumeLocked() {
-	if !w.idle.Load() {
+	if suspended {
+		w.suspended.Store(true)
+		w.link.Suspend()
 		return
 	}
 	if w.pause == nil || !w.pause.IsNetworkPaused() {
 		w.startLink()
 	}
-	w.idle.Store(false)
+	w.suspended.Store(false)
 }
 
 func (w *Endpoint) startLink() {
@@ -482,12 +509,16 @@ func (w *Endpoint) updateNetworkPause(paused bool) {
 	}
 	if paused {
 		w.link.Suspend()
-	} else if !w.idle.Load() {
+	} else if !w.suspended.Load() {
 		w.startLink()
 	}
 }
 
 func (w *Endpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
+	if w.suspended.Load() {
+		buf.ReleaseMulti(packetBuffers)
+		return nil
+	}
 	unmatched := w.wgDevice.WriteBuffers(packetBuffers)
 	if len(unmatched) > 0 {
 		w.writeUnmatched(unmatched)
@@ -577,10 +608,9 @@ func (w *Endpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destination 
 }
 
 func (w *Endpoint) WritePackets(packets [][]byte) error {
-	if !w.started.Load() {
+	if !w.started.Load() || w.suspended.Load() {
 		return E.New("WireGuard is not ready yet")
 	}
-	w.resume()
 	unmatched := w.wgDevice.WritePackets(packets)
 	if len(unmatched) > 0 {
 		w.writeUnmatched(unmatched)
@@ -642,7 +672,9 @@ func (w *Endpoint) DialContext(ctx context.Context, network string, destination 
 	if !w.started.Load() {
 		return nil, E.New("WireGuard is not ready yet")
 	}
-	w.resume()
+	if w.suspended.Load() {
+		return nil, endpoint.ErrSuspended
+	}
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {
@@ -660,7 +692,9 @@ func (w *Endpoint) ListenPacketWithDestination(ctx context.Context, destination 
 	if !w.started.Load() {
 		return nil, netip.Addr{}, E.New("WireGuard is not ready yet")
 	}
-	w.resume()
+	if w.suspended.Load() {
+		return nil, netip.Addr{}, endpoint.ErrSuspended
+	}
 	if destination.IsDomain() {
 		destinationAddresses, err := w.dnsRouter.Lookup(ctx, destination.Fqdn, adapter.DNSQueryOptions{})
 		if err != nil {

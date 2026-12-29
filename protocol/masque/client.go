@@ -52,9 +52,9 @@ type ClientEndpoint struct {
 	client        *masque.Client
 	deviceOptions *device.Options
 	device        device.Device
-	mtu           uint32
 	onDemand      bool
 	retryWindow   time.Duration // NextBox-core, see waitReady
+	mtu           uint32
 	stateAccess   sync.Mutex
 	deviceStarted bool
 	state         atomic.Pointer[clientState]
@@ -181,6 +181,9 @@ func (c *ClientEndpoint) Start(stage adapter.StartStage, scope *adapter.Scope) e
 		c.deviceOptions = nil
 		scope.Add(c.client.Close)
 	case adapter.StartStatePostStart:
+		if c.onDemand {
+			c.SetKeepIdleConnections(false)
+		}
 		c.client.Start()
 	}
 	return nil
@@ -251,10 +254,10 @@ func (c *ClientEndpoint) SetKeepIdleConnections(keep bool) {
 }
 
 func (c *ClientEndpoint) waitReady(ctx context.Context) error {
+	if c.client.Ready() {
+		return nil
+	}
 	if !c.onDemand {
-		if c.client.Ready() {
-			return nil
-		}
 		// NextBox-core: a connection asked for while the tunnel is being made waits for it
 		// (the first seconds after the start, or after the network changed) instead of
 		// failing at once. When the tunnel could not be made, WaitReady says so at once;
@@ -269,18 +272,20 @@ func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 		for {
 			stepCtx, cancelStep := context.WithTimeout(waitCtx, 100*time.Millisecond)
 			err := c.client.WaitReady(stepCtx)
+			// (read before the step is cancelled: afterwards it always says it ended)
+			waited := stepCtx.Err() != nil
 			cancelStep()
 			if err == nil {
 				return nil
 			}
-			if stepCtx.Err() == nil {
+			if !waited {
 				// the tunnel could not be made
 				lastErr = err
 				if firstFailure.IsZero() {
 					firstFailure = time.Now()
 				}
 				if time.Since(firstFailure) >= c.retryWindow {
-					return E.Cause(lastErr, "endpoint is not ready yet")
+					return E.Cause(lastErr, endpoint.ErrNotReady.Error())
 				}
 				select {
 				case <-time.After(50 * time.Millisecond):
@@ -291,11 +296,10 @@ func (c *ClientEndpoint) waitReady(ctx context.Context) error {
 				if lastErr == nil {
 					lastErr = waitCtx.Err()
 				}
-				return E.Cause(lastErr, "endpoint is not ready yet")
+				return E.Cause(lastErr, endpoint.ErrNotReady.Error())
 			}
 		}
 	}
-	c.client.Resume()
 	waitCtx, cancel := context.WithTimeout(ctx, C.TCPTimeout)
 	defer cancel()
 	return c.client.WaitReady(waitCtx)
@@ -334,11 +338,8 @@ func (c *ClientEndpoint) NewDNSPacket(payload []byte, source M.Socksaddr, destin
 }
 
 func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	if !c.client.Ready() {
-		return E.New("endpoint is not ready yet")
+		return endpoint.ErrNotReady
 	}
 	return c.client.WritePacketBuffers(common.Map(packets, func(packet []byte) *buf.Buffer {
 		packetBuffer := buf.NewSize(masque.PacketHeadroom + len(packet))
@@ -349,9 +350,6 @@ func (c *ClientEndpoint) WritePackets(packets [][]byte) error {
 }
 
 func (c *ClientEndpoint) writePacketBuffers(packetBuffers []*buf.Buffer) error {
-	if c.onDemand {
-		c.client.Resume()
-	}
 	return c.client.WritePacketBuffers(packetBuffers, false)
 }
 

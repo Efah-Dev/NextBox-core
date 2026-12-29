@@ -23,6 +23,8 @@ type WireGuardEndpointOptions struct {
 	UDPNATMax    uint32                           `json:"udp_nat_max,omitempty"`
 	Workers      int                              `json:"workers,omitempty"`
 	OnDemand     bool                             `json:"on_demand,omitempty"`
+	// NextBox-core: AmneziaWG, see nextbox_amnezia.go
+	Amnezia *AmneziaWGOptions `json:"amnezia,omitempty"`
 	DialerOptions
 }
 
