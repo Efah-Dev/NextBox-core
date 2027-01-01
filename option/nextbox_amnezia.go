@@ -25,4 +25,18 @@ type AmneziaWGOptions struct {
 	SignaturePacket3 string `json:"i3,omitempty"`
 	SignaturePacket4 string `json:"i4,omitempty"`
 	SignaturePacket5 string `json:"i5,omitempty"`
+	// AmneziaWG 3. The key that encrypts the header of every message: 32
+	// bytes in hexadecimal or in base64; s1-s4 must be 12 at least with it.
+	HeaderProtectionKey string `json:"header_protection_key,omitempty"`
+	// Random bytes behind the handshake's messages (and taken off those that
+	// arrive), zeros inside the transport packets up to a random length.
+	RandomTrailers bool `json:"random_trailers,omitempty"`
+	// Zeros inside every transport packet, as text: one number ("40") or a
+	// range ("0-120").
+	ContentPaddingAddition string `json:"content_padding_addition,omitempty"`
+	// For a relay on the way: the path (up to 64 bytes in hexadecimal) goes
+	// at the end of every handshake initiation, encrypted with the key (32
+	// bytes in hexadecimal or in base64).
+	RelayKey  string `json:"relay_key,omitempty"`
+	RelayPath string `json:"relay_path,omitempty"`
 }

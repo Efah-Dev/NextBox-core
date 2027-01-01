@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"io"
 	"net"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -28,12 +29,18 @@ func newWire() *wire {
 	return &wire{packets: make(chan []byte, 256), closed: make(chan struct{})}
 }
 
+// patience is how long a read waits for a packet: a test that expects one
+// which was dropped fails instead of standing still.
+var patience = 5 * time.Second
+
 func (w *wire) ReadFrom(p []byte) (int, net.Addr, error) {
 	select {
 	case packet := <-w.packets:
 		return copy(p, packet), &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 1}, nil
 	case <-w.closed:
 		return 0, nil, io.EOF
+	case <-time.After(patience):
+		return 0, nil, os.ErrDeadlineExceeded
 	}
 }
 
@@ -84,6 +91,17 @@ func handshake(kind int, to party) []byte {
 	sum := mac(key[:], message[:len(message)-2*macSize])
 	copy(message[len(message)-2*macSize:], sum[:])
 	clear(message[len(message)-macSize:])
+	return message
+}
+
+// answer is a response to an initiation of this side, as the other side's
+// device makes it: it names the initiation's number.
+func answer(initiation []byte, to party) []byte {
+	message := handshake(kindResponse, to)
+	copy(message[8:12], initiation[4:8])
+	key := labelled("mac1----", to.public)
+	sum := mac(key[:], message[:len(message)-2*macSize])
+	copy(message[len(message)-2*macSize:], sum[:])
 	return message
 }
 
@@ -188,7 +206,7 @@ func TestCodecRoundTrip(t *testing.T) {
 	}
 
 	// the response the other way
-	response := handshake(kindResponse, client)
+	response := answer(initiation, client)
 	write(t, serverConn, response)
 	sent = down.take(t)
 	number := binary.LittleEndian.Uint32(sent[68:])
@@ -402,6 +420,9 @@ func TestCodecConcurrent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// (every message is to arrive here: which of them a device gets is
+	// another test's, see guard_test.go)
+	serverCodec.guard = nil
 	up := &wire{packets: make(chan []byte, 1<<14), closed: make(chan struct{})}
 	clientConn := NewPacketConn(pair{up, newWire()}, clientCodec)
 	serverConn := NewPacketConn(pair{newWire(), up}, serverCodec)
@@ -467,7 +488,9 @@ func TestSameLength(t *testing.T) {
 	up, down := newWire(), newWire()
 	clientConn := NewPacketConn(pair{up, down}, clientCodec)
 	serverConn := NewPacketConn(pair{down, up}, serverCodec)
-	response := handshake(kindResponse, client)
+	initiation := handshake(kindInitiation, server)
+	write(t, clientConn, initiation)
+	response := answer(initiation, client)
 	write(t, serverConn, response)
 	sent := down.take(t)
 	if len(sent) != initiationSize {
@@ -530,8 +553,9 @@ func TestPrefaceOnly(t *testing.T) {
 		t.Fatalf("something more went out: %d bytes", len(packet))
 	default:
 	}
-	// and in: everything, as it is (the device knows what is not for it)
-	for _, packet := range [][]byte{data, {1, 2, 3}, handshake(kindResponse, client)} {
+	// and in: as it is, whatever is no handshake message (the device knows
+	// what is not for it), and the answer to the initiation
+	for _, packet := range [][]byte{data, {1, 2, 3}, {9, 9, 9, 9, 9}, answer(initiation, client)} {
 		down.packets <- packet
 		if got := read(t, conn); !bytes.Equal(got, packet) {
 			t.Fatalf("read %d bytes of %d", len(got), len(packet))

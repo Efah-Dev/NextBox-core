@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.5-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.6-f472b6" alt="NextBox-core version">
   <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.7-5B6678" alt="Based on sing-box 1.15.0-beta.7">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -41,7 +41,7 @@ v1.15.0-beta.7 and is changed only for what NextBox needs; the configuration for
 | Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
 | Ping for HTTPS proxies | `keep_alive_period` and `idle_timeout` of the HTTP outbound | An HTTP proxy over TLS carries every connection on one HTTP/2 connection; it is now pinged after 15 seconds of silence and replaced when no answer comes within 10. A negative `keep_alive_period` turns the ping off | Stall tests with the built core pass: back after 25 seconds, never with the ping off |
 | Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay | Stall tests with the built core pass |
-| AmneziaWG | `amnezia` of the WireGuard endpoint | Makes a WireGuard endpoint send and receive as [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) does: other numbers for the message types (H1–H4), random bytes in front of the messages (S1–S4), junk and signature packets before a handshake (Jc, I1–I5) | Interop tests against amneziawg-go 3.1 pass; the options of AmneziaWG 3 that need the server's part (header protection, random trailers) are not supported |
+| AmneziaWG | `amnezia` of the WireGuard endpoint | Makes a WireGuard endpoint send and receive as [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) does: other numbers for the message types (H1–H4), random bytes in front of the messages (S1–S4), junk and signature packets before a handshake (Jc, I1–I5); header protection, random trailers, content padding and a relay's path of AmneziaWG 3 as well | Interop tests against amneziawg-go 3.1 pass |
 
 Two changes that are not about protocols:
 
@@ -383,13 +383,32 @@ same on both sides.
 - `i1`–`i5`: signature packets sent before a handshake, ahead of the junk, each a row of tags: `<b 0x…>` given bytes,
   `<r n>` n random bytes, `<rc n>` n random letters, `<rd n>` n random digits, `<t>` the time (4 bytes), `<c>` the
   number of packets sent so far (8 bytes). They concern this side only.
+- `header_protection_key` (HeaderProtectionKey of AmneziaWG 3): the key of header protection, 32 bytes, written in
+  hexadecimal or in base64. The header of every packet is encrypted once more with it; it must be the same on both
+  sides, and with it every one of `s1`–`s4` must be 12 at least.
+- `random_trailers` (RandomTrailers): a random number of random bytes goes behind every handshake message, and what
+  is behind the handshake messages that arrive is taken off; transport packets are filled with zeros inside their
+  encrypted content, up to a random length. When the server has it, this side needs it too.
+- `content_padding_addition` (ContentPaddingAddition): how many zeros go behind the encrypted content of every
+  transport packet, written as text: one number (`"40"`) or a range (`"0-120"`). It concerns this side only, and for
+  transport packets it comes before `random_trailers`.
+- `relay_key`, `relay_path`: for a relay on the way. The path (hexadecimal, up to 64 bytes) goes at the end of every
+  handshake initiation, encrypted with the key (32 bytes, hexadecimal or base64); the server accepts such a packet
+  only with `random_trailers`. They hold for every peer of the endpoint.
+- The zeros never make a packet longer than the longest one sent or received so far, nor longer than the MTU, so
+  none of these options takes anything from the MTU. Keepalives (empty packets) get no zeros.
 - Not together with `listen_port`. A peer's `reserved` goes only with junk and signature packets (a WARP node
-  with junk, say); with `s1`–`s4` or `h1`–`h4` there can be no `reserved`.
+  with junk, say); with `s1`–`s4`, `h1`–`h4` or these options of AmneziaWG 3 there can be no `reserved`.
 - Without an `mtu` of its own, the default MTU makes room for `s4` (down to 1280).
 - Signature packets are read as loosely as AmneziaWG reads them: what is between the tags and a tag's further
   values are passed over, `<d>` and `<ds>` make nothing, `<dz n>` is n bytes of zero.
-- The options of AmneziaWG 3 that need the server's part are not supported: header protection
-  (HeaderProtectionKey), random trailers (RandomTrailers), relays.
+- A flood of handshake messages is stopped in front of WireGuard: a handshake response or a cookie reply passes
+  only if it answers a handshake this side has just started, handshakes the other side starts pass at their usual
+  pace (six at once, then two a second), and those with a wrong checksum are dropped. So someone who knows this
+  side's public key and keeps sending handshake messages cannot keep this side's handshakes from completing; while
+  such a flood lasts a handshake started by the other side may not get its turn, and this side starts the next one
+  itself. This side never sends cookie replies (as with DisableCookies of AmneziaWG).
+- The timing options of AmneziaWG 3 (RekeyAfterTime and the like) are not supported.
 - With every value at WireGuard's own, the endpoint is plain WireGuard.
 
 </details>
@@ -415,7 +434,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.5 (sing-box 1.15.0-beta.7)
+NextBox-core version 1.0.6 (sing-box 1.15.0-beta.7)
 ```
 
 ## Credits

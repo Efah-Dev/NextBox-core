@@ -246,7 +246,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
 }
 
 func (w *Endpoint) initialize() error {
-	wgDevice, err := wireguard.NewDevice(wireguard.Options[struct{}]{
+	wgOptions := wireguard.Options[struct{}]{
 		Logger:     w.logger,
 		PrivateKey: w.privateKey,
 		MTU:        int(w.deviceOptions.MTU),
@@ -257,7 +257,9 @@ func (w *Endpoint) initialize() error {
 		NewOutboundQueue: func(write func(packetBuffers []*buf.Buffer)) io.Closer {
 			return w.device.NewOutboundQueue(write)
 		},
-	})
+	}
+	amneziaDeviceOptions(w.amnezia, &wgOptions) // NextBox-core, see nextbox_amnezia.go
+	wgDevice, err := wireguard.NewDevice(wgOptions)
 	if err != nil {
 		return E.Cause(err, "create WireGuard device")
 	}

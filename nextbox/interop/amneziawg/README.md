@@ -19,6 +19,12 @@ Then:
 and, inside the tunnel, an HTTP server and a UDP echo. It is a module of its
 own, so the core does not take amneziawg-go in.
 
+`relay.go` stands between the two in some cases, on the loopback: it passes
+the packets on and notes their lengths (that is how the test sees what
+content padding does), and with a key it is a relay as AmneziaWG means it,
+which passes a client on only once it has read the way from the end of a
+handshake initiation.
+
 A case fetches a page three times, downloads 3 MB, uploads 500 KB, runs six
 downloads and an upload at once, and sends UDP packets through the tunnel.
 The cases: plain WireGuard; AmneziaWG 1 (junk, S1 S2, H1-H4); AmneziaWG 2 (S3
@@ -29,7 +35,31 @@ Then what must give nothing — another H1, another H4, another S1, a plain
 client against an AmneziaWG server and the other way round — and
 configurations the core must turn down.
 
-Not covered here: a server under load (its cookie reply), which
-`transport/amneziawg`'s own test covers, and the options of AmneziaWG 3 that
-need the server's part (header protection, random trailers), which the core
-does not have.
+Then AmneziaWG 3, the server set through its own interface
+(`header_protection_key`, `random_trailers`, `content_padding_addition`):
+
+- header protection, with single numbers and with ranges and signature
+  packets; nothing with another key, and nothing with the key on one side only;
+- random trailers, with the same padding before every kind of message, with
+  paddings that differ, and with nothing else set; the client's packets are
+  seen to have any length;
+- content padding on both sides and on the client only, the client's packets
+  seen to have any length (and, for comparison, a link without it, whose
+  lengths are WireGuard's multiples of 16);
+- everything at once;
+- a relay that reads the path (`relay_key`, `relay_path`), also with header
+  protection and junk in front; nothing through a relay with another key, or
+  with another path, and nothing with a path when the server has no random
+  trailers (a packet that is longer than its message is none to it).
+
+Two things have no case that must give nothing. Content padding cannot be
+wrong: each side pads its own packets, and the other cuts the zeros off by the
+length the packet inside states. And a side without random trailers ignores
+the other's handshake only when the trailer has a length, which it has by
+chance (one time in a few hundred it has none): the case with a relay's path
+is the one that never passes. `transport/amneziawg`'s own test covers the rest.
+
+Not covered here: a server under load (its cookie reply) and a flood of
+handshake messages at the client, both of which `transport/amneziawg`'s own
+tests cover (the flood with the device the endpoint runs), and AmneziaWG 3's
+timing options, which the core does not have.

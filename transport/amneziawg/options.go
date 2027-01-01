@@ -13,11 +13,21 @@
 // keys the endpoint has anyway. The cookie of a server under load covers it as
 // well, which is why the Codec keeps the cookie itself instead of the device.
 //
-// What this does not do: the options AmneziaWG 3 added that need the server's
-// part (header protection, random trailers, relays).
+// AmneziaWG 3 added more: the header of every message encrypted with a key of
+// its own (header protection), random bytes behind the handshake's messages
+// (random trailers), a relay's path behind the initiation, and zeros inside
+// the transport packets that make their lengths say nothing (content padding).
+// The last is not the Codec's to do, since it has no session keys: the
+// endpoint hands the device its packets already padded (see PadContent).
+//
+// A rewrite also hides from the device what its cookies would be made of, so
+// the device must never come to ask for them: a guard in front of it lets
+// through no more handshake messages than a device takes without (see guard).
 package amneziawg
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"strconv"
 	"strings"
 
@@ -41,6 +51,30 @@ type Options struct {
 	// SignaturePackets are sent before the junk packets, in their order
 	// (I1-I5); see ParseSignature. Empty ones are left out.
 	SignaturePackets [5]string
+	// HeaderProtectionKey encrypts the header of every message (AmneziaWG 3):
+	// 32 bytes, in hexadecimal or in base64. The padding in front of a
+	// message is its nonce, so every one of S1-S4 must be 12 at least.
+	HeaderProtectionKey string
+	// RandomTrailers puts random bytes behind the handshake's messages and
+	// takes them off the messages that arrive, and fills the transport
+	// packets with zeros up to a random length (see PadContent).
+	RandomTrailers bool
+	// ContentPadding is how many zeros are put behind the content of a
+	// transport packet: one number, or a range "from-to" out of which every
+	// packet takes one. It comes before RandomTrailers for these packets.
+	ContentPadding string
+	// RelayKey (32 bytes, in hexadecimal or in base64) and RelayPath (up to
+	// 64 bytes, in hexadecimal) are for a relay on the way: the path goes at
+	// the end of every handshake initiation, encrypted with the key.
+	RelayKey  string
+	RelayPath string
+	// MTU is the tunnel's: nothing is padded beyond a full packet. Not
+	// given, it is taken to be 1280.
+	MTU int
+	// Reserved says that a peer's reserved bytes stand in the three bytes
+	// after a message's first, on the wire: they are not part of what the
+	// message's checksum was made of.
+	Reserved bool
 }
 
 const (
@@ -56,13 +90,27 @@ const (
 	responseSize   = 92
 	cookieSize     = 64
 	transportSize  = 32 // header and the tag of an empty packet
-	macSize        = 16
+	// the part of a transport packet that is not encrypted: type, receiver, counter
+	transportHeaderSize = 16
+	macSize             = 16
 
 	// what a packet in front of a handshake may weigh at most: more would not
 	// pass a path of 1500 bytes in one piece
 	maxPrefacePacket = 1280
 	maxJunkPackets   = 128
 	maxPadding       = 1024
+
+	// the nonce of header protection and of a relay's path: the first bytes
+	// of a packet
+	nonceSize = 12
+	// what a relay's path may weigh, as in AmneziaWG
+	maxRelayPath = 64
+	// zeros behind the content of a transport packet: no packet carries more
+	maxContentPadding = 65535
+	// The largest packet sent or received so far bounds the random lengths.
+	// Before any was seen it is taken to be this, as in AmneziaWG.
+	initialWindow = 500
+	minimumMTU    = 1280
 )
 
 var messageSize = [kindCount]int{initiationSize, responseSize, cookieSize, transportSize}
@@ -109,6 +157,18 @@ type settings struct {
 	padding                     [kindCount]int
 	header                      [kindCount]headerRange
 	signatures                  []*signature
+	// protection is the key of header protection, nil for none
+	protection []byte
+	// trailers: random bytes behind handshake messages, in and out
+	trailers bool
+	// contentPadding is the range the zeros behind a transport packet's
+	// content are taken from; padContent says that there is one
+	contentPadding headerRange
+	padContent     bool
+	// relayKey and relayPath: what goes at the end of an initiation
+	relayKey, relayPath []byte
+	mtu                 int
+	reserved            bool
 	// plain: nothing is changed at all (every value is WireGuard's own)
 	plain bool
 	// prefaceOnly: the messages themselves stay WireGuard's (its numbers, no
@@ -171,7 +231,56 @@ func newSettings(options Options) (*settings, error) {
 			s.signatures = append(s.signatures, packet)
 		}
 	}
-	s.prefaceOnly = s.padding == [kindCount]int{}
+	var err error
+	s.protection, err = parseKey(options.HeaderProtectionKey)
+	if err != nil {
+		return nil, E.Cause(err, "header_protection_key")
+	}
+	if s.protection != nil {
+		// (the nonce is read from the first bytes of a packet whatever its
+		// kind: each padding must hold it)
+		for i, padding := range s.padding {
+			if padding < nonceSize {
+				return nil, E.New("s", i+1, " must be at least ", nonceSize, " with header_protection_key, got ", padding)
+			}
+		}
+	}
+	s.trailers = options.RandomTrailers
+	if value := strings.TrimSpace(options.ContentPadding); value != "" {
+		s.contentPadding, err = parseHeader(value, 0)
+		if err != nil {
+			return nil, E.Cause(err, "content_padding_addition")
+		}
+		if s.contentPadding.high > maxContentPadding {
+			return nil, E.New("content_padding_addition out of range (0-", maxContentPadding, "): ", value)
+		}
+		s.padContent = s.contentPadding.high > 0
+	}
+	s.relayKey, err = parseKey(options.RelayKey)
+	if err != nil {
+		return nil, E.Cause(err, "relay_key")
+	}
+	if path := strings.TrimSpace(options.RelayPath); path != "" {
+		s.relayPath, err = hex.DecodeString(path)
+		if err != nil {
+			return nil, E.New("relay_path wants bytes written in hexadecimal")
+		}
+		if len(s.relayPath) > maxRelayPath {
+			return nil, E.New("relay_path is longer than ", maxRelayPath, " bytes: ", len(s.relayPath))
+		}
+	}
+	switch {
+	case s.relayKey == nil && len(s.relayPath) > 0:
+		return nil, E.New("relay_path needs relay_key")
+	case s.relayKey != nil && len(s.relayPath) == 0:
+		return nil, E.New("relay_key needs relay_path")
+	}
+	s.mtu = options.MTU
+	if s.mtu <= 0 {
+		s.mtu = minimumMTU
+	}
+	s.reserved = options.Reserved
+	s.prefaceOnly = s.padding == [kindCount]int{} && s.protection == nil && !s.trailers && !s.padContent && s.relayKey == nil
 	for i, header := range s.header {
 		if header != (headerRange{uint32(i + 1), uint32(i + 1)}) {
 			s.prefaceOnly = false
@@ -183,4 +292,32 @@ func newSettings(options Options) (*settings, error) {
 
 func (s *settings) maxPadding() int {
 	return max(s.padding[0], s.padding[1], s.padding[2], s.padding[3])
+}
+
+// parseKey reads a key of 32 bytes as AmneziaWG's own tools write it, in
+// hexadecimal (its interface for settings) or in base64 (its configuration
+// files). A key that is left out, or all zeros as AmneziaWG writes "none",
+// is no key (nil).
+func parseKey(value string) ([]byte, error) {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return nil, nil
+	}
+	var key []byte
+	var err error
+	if len(value) == 64 {
+		key, err = hex.DecodeString(value)
+	} else {
+		key, err = base64.StdEncoding.DecodeString(value)
+		if err != nil {
+			key, err = base64.RawStdEncoding.DecodeString(value)
+		}
+	}
+	if err != nil || len(key) != 32 {
+		return nil, E.New("wants a key of 32 bytes, in hexadecimal or in base64")
+	}
+	if [32]byte(key) == [32]byte{} {
+		return nil, nil
+	}
+	return key, nil
 }

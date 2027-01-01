@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.5-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.6-f472b6" alt="NextBox-core 版本">
   <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.7-5B6678" alt="基于 sing-box 1.15.0-beta.7">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
@@ -41,7 +41,7 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | 备用 DNS 服务器 | DNS 选项里的 `backup` | 一个 DNS 服务器没有回答时，同一个查询改问为它指定的备用服务器 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 | HTTPS 代理的心跳 | HTTP 出站的 `keep_alive_period`、`idle_timeout` | 走 TLS 的 HTTP 代理把所有连接合并在一条 HTTP/2 连接上；现在默认每空闲 15 秒探测一次，10 秒没有回应就换一条新连接。`keep_alive_period` 写负值可关闭 | 用编译出的内核做断流测试通过：25 秒恢复，关闭后不恢复 |
 | 只重置代理连接 | Clash API `DELETE /connections?scope=proxy` | 关闭经过代理的连接，并让各出站丢掉到服务器的旧连接；直连的连接不受影响 | 用编译出的内核做断流测试通过 |
-| AmneziaWG | WireGuard 端点的 `amnezia` | 让 WireGuard 端点按 [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) 的方式收发：消息类型换成别的数字（H1–H4），消息前加随机字节（S1–S4），握手前先发垃圾包和特征包（Jc、I1–I5） | 和 amneziawg-go 3.1 的互通测试通过；需要服务端配合的 AmneziaWG 3 选项（头部保护、随机尾部）不支持 |
+| AmneziaWG | WireGuard 端点的 `amnezia` | 让 WireGuard 端点按 [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) 的方式收发：消息类型换成别的数字（H1–H4），消息前加随机字节（S1–S4），握手前先发垃圾包和特征包（Jc、I1–I5）；AmneziaWG 3 的头部保护、随机尾部、内容填充和中继路径也支持 | 和 amneziawg-go 3.1 的互通测试通过 |
 
 另外有两处和协议无关的改动：
 
@@ -349,10 +349,16 @@ AmneziaWG 是伪装过的 WireGuard：密钥、握手和加密都不变，只是
 - `s1`–`s4`：握手发起、握手应答、Cookie 应答、数据包前面各加多少字节随机内容。
 - `h1`–`h4`：这四种消息的类型号。写成文本：一个数字（`"1234"`），或一个范围（`"起-止"`，每个包在范围里随机取一个）。四个不能重叠；不写就是 WireGuard 自己的 1、2、3、4。
 - `i1`–`i5`：握手前、垃圾包之前依次发出的特征包，用标签拼成：`<b 0x…>` 固定字节，`<r n>` n 个随机字节，`<rc n>` n 个随机字母，`<rd n>` n 个随机数字，`<t>` 当前时间（4 字节），`<c>` 已发出的包数（8 字节）。只和本端有关。
-- 不能和 `listen_port` 同时使用。对端的 `reserved` 只能和垃圾包、特征包同时使用（比如带垃圾包的 WARP 节点）；用了 `s1`–`s4` 或 `h1`–`h4` 就不能再有 `reserved`。
+- `header_protection_key`（AmneziaWG 3 的 HeaderProtectionKey）：头部保护的密钥，32 字节，写成十六进制或 base64 都可以。每个包的头部用它再加密一次，两边必须相同；用它时 `s1`–`s4` 每个都至少是 12。
+- `random_trailers`（RandomTrailers）：握手消息后面加一段随机长度的随机字节，收到的握手消息后面多出的字节会被去掉；数据包则在加密内容里补零到随机长度。服务端开了，这里也要开。
+- `content_padding_addition`（ContentPaddingAddition）：每个数据包的加密内容后面补多少个零，写成文本：一个数字（`"40"`）或一个范围（`"0-120"`）。只和本端有关；对数据包它优先于 `random_trailers`。
+- `relay_key`、`relay_path`：给途中的中继用。路径（十六进制，最多 64 字节）用密钥（32 字节，十六进制或 base64）加密后放在每个握手发起包的末尾；服务端要开 `random_trailers` 才接受这样的包。对这个端点的每个对端都生效。
+- 补的零不会让包超过已经发过或收过的最长的包，也不会超过 MTU，所以这几项都不占 MTU。保活包（空包）不补零。
+- 不能和 `listen_port` 同时使用。对端的 `reserved` 只能和垃圾包、特征包同时使用（比如带垃圾包的 WARP 节点）；用了 `s1`–`s4`、`h1`–`h4` 或上面这几项 AmneziaWG 3 的选项就不能再有 `reserved`。
 - 没有指定 `mtu` 时，默认的 MTU 会为 `s4` 让出位置（最低到 1280）。
 - 特征包的写法和 AmneziaWG 自己一样宽松：标签之间的文字、标签里多余的值会被跳过，`<d>`、`<ds>` 不产生内容，`<dz n>` 是 n 个零字节。
-- 不支持 AmneziaWG 3 里需要服务端配合的选项：头部保护（HeaderProtectionKey）、随机尾部（RandomTrailers）、中继。
+- 握手消息的洪水挡在 WireGuard 之前：对端的握手应答和 Cookie 应答只有对应本端刚发出的握手才放行，对端发起的握手按正常的节奏放行（一次最多 6 个，之后每秒 2 个），校验不对的直接丢弃。所以即使有人知道本端的公钥、不停地发握手消息，本端发起的握手照样能完成；洪水期间对端发起的握手可能排不上，本端会自己重新发起。本端从不发 Cookie 应答（相当于 AmneziaWG 的 DisableCookies）。
+- AmneziaWG 3 的计时选项（RekeyAfterTime 等）不支持。
 - 所有值都是 WireGuard 自己的默认值时，这个端点就是普通的 WireGuard。
 
 </details>
@@ -374,7 +380,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.5 (sing-box 1.15.0-beta.7)
+NextBox-core version 1.0.6 (sing-box 1.15.0-beta.7)
 ```
 
 ## 致谢

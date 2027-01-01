@@ -309,6 +309,21 @@
         },
         "i5": {
           "type": "string"
+        },
+        "header_protection_key": {
+          "type": "string"
+        },
+        "random_trailers": {
+          "type": "boolean"
+        },
+        "content_padding_addition": {
+          "type": "string"
+        },
+        "relay_key": {
+          "type": "string"
+        },
+        "relay_path": {
+          "type": "string"
         }
       },
       "additionalProperties": false
