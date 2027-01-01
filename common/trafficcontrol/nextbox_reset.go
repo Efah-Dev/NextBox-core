@@ -2,6 +2,7 @@ package trafficcontrol
 
 import (
 	"context"
+	"slices"
 
 	"github.com/sagernet/sing-box/adapter"
 	C "github.com/sagernet/sing-box/constant"
@@ -43,6 +44,42 @@ func (m *Manager) ResetProxied(ctx context.Context, outbounds []adapter.Outbound
 		}
 	}
 	for _, endpoint := range endpoints {
+		if listener, isListener := endpoint.(adapter.InterfaceUpdateListener); isListener {
+			listener.InterfaceUpdated(ctx)
+		}
+	}
+	return closed
+}
+
+// ResetOutbound is ResetProxied for one outbound or endpoint: it closes the
+// proxied connections whose chain has the tag (the chain is what the API
+// shows as "chains": the outbound a connection leaves through and the groups
+// that chose it), and only the outbound or endpoint of that tag drops the
+// connections it keeps open to its server. The other nodes' connections stay,
+// which is the point: one node that stalls is not a reason to cut the rest.
+// A tag that nothing has closes nothing.
+func (m *Manager) ResetOutbound(ctx context.Context, tag string, outbounds []adapter.Outbound, endpoints []adapter.Endpoint) int {
+	var closed int
+	m.connections.Range(func(_ uuid.UUID, tracker Tracker) bool {
+		metadata := tracker.Metadata()
+		if IsProxyType(metadata.OutboundType) && slices.Contains(metadata.Chain, tag) {
+			tracker.Close()
+			closed++
+		}
+		return true
+	})
+	for _, outbound := range outbounds {
+		if outbound.Tag() != tag || !IsProxyType(outbound.Type()) {
+			continue
+		}
+		if listener, isListener := outbound.(adapter.InterfaceUpdateListener); isListener {
+			listener.InterfaceUpdated(ctx)
+		}
+	}
+	for _, endpoint := range endpoints {
+		if endpoint.Tag() != tag {
+			continue
+		}
 		if listener, isListener := endpoint.(adapter.InterfaceUpdateListener); isListener {
 			listener.InterfaceUpdated(ctx)
 		}

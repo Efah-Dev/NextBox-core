@@ -174,8 +174,18 @@ func closeAllConnections(ctx context.Context, network adapter.NetworkManager, tr
 	return func(w http.ResponseWriter, r *http.Request) {
 		// NextBox-core: DELETE /connections?scope=proxy closes only what leaves
 		// through a proxy; the direct connections and the network stay as they are.
-		if r.URL.Query().Get("scope") == "proxy" {
-			closed := trafficManager.ResetProxied(ctx, server.outbound.Outbounds(), server.endpoint.Endpoints())
+		// With outbound=<tag> as well, only the connections through that
+		// outbound (or endpoint, or group) and what it keeps open to its
+		// server. The parameter counts when it is there, also when it is
+		// empty: a caller that lost the tag must not reset everything.
+		query := r.URL.Query()
+		if query.Get("scope") == "proxy" {
+			var closed int
+			if query.Has("outbound") {
+				closed = trafficManager.ResetOutbound(ctx, query.Get("outbound"), server.outbound.Outbounds(), server.endpoint.Endpoints())
+			} else {
+				closed = trafficManager.ResetProxied(ctx, server.outbound.Outbounds(), server.endpoint.Endpoints())
+			}
 			render.JSON(w, r, render.M{"closed": closed})
 			return
 		}

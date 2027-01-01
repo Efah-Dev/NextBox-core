@@ -2,6 +2,8 @@ package dns
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sagernet/sing-box/adapter"
@@ -33,9 +35,17 @@ func (c *Client) setBackups(backups map[string]string, transports adapter.DNSTra
 	c.transports = transports
 }
 
-// checkBackups reports a backup option that names a server which is not there.
+// checkBackups reports a backup option that names a server which is not
+// there, and backups that lead back to a server asked before.
 func (c *Client) checkBackups() error {
-	for tag, backup := range c.backups {
+	tags := make([]string, 0, len(c.backups))
+	for tag := range c.backups {
+		tags = append(tags, tag)
+	}
+	// the same options are refused with the same words each time
+	slices.Sort(tags)
+	for _, tag := range tags {
+		backup := c.backups[tag]
 		if _, loaded := c.transports.Transport(tag); !loaded {
 			return E.New("backup: DNS server not found: ", tag)
 		}
@@ -44,6 +54,17 @@ func (c *Client) checkBackups() error {
 		}
 		if tag == backup {
 			return E.New("DNS server ", tag, " is its own backup")
+		}
+	}
+	// backupDepth ends a loop of any length when a query runs, but a server
+	// that is asked again after it did not answer is a mistake in the options.
+	for _, tag := range tags {
+		chain := []string{tag}
+		for next, has := c.backups[tag]; has; next, has = c.backups[next] {
+			if slices.Contains(chain, next) {
+				return E.New("DNS backups lead back to ", next, ": ", strings.Join(append(chain, next), " -> "))
+			}
+			chain = append(chain, next)
 		}
 	}
 	return nil

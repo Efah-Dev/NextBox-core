@@ -40,7 +40,7 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | 解析失败不断开连接 | 路由动作 `resolve` 的 `ignore_failure` | 路由前的域名解析失败时，连接按域名继续，由出站自己解析；没有回答的 DNS 服务器会暂停一段时间不再询问 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 | 备用 DNS 服务器 | DNS 选项里的 `backup` | 一个 DNS 服务器没有回答时，同一个查询改问为它指定的备用服务器 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 | HTTPS 代理的心跳 | HTTP 出站的 `keep_alive_period`、`idle_timeout` | 走 TLS 的 HTTP 代理把所有连接合并在一条 HTTP/2 连接上；现在默认每空闲 15 秒探测一次，10 秒没有回应就换一条新连接。`keep_alive_period` 写负值可关闭 | 用编译出的内核做断流测试通过：25 秒恢复，关闭后不恢复 |
-| 只重置代理连接 | Clash API `DELETE /connections?scope=proxy` | 关闭经过代理的连接，并让各出站丢掉到服务器的旧连接；直连的连接不受影响 | 用编译出的内核做断流测试通过 |
+| 只重置代理连接 | Clash API `DELETE /connections?scope=proxy` | 关闭经过代理的连接，并让各出站丢掉到服务器的旧连接；直连的连接不受影响。再加上 `&outbound=<标签>` 就只重置这一个出站：只关经过它的连接，只让它丢掉旧连接 | 用编译出的内核做断流测试通过 |
 | AmneziaWG | WireGuard 端点的 `amnezia` | 让 WireGuard 端点按 [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) 的方式收发：消息类型换成别的数字（H1–H4），消息前加随机字节（S1–S4），握手前先发垃圾包和特征包（Jc、I1–I5）；AmneziaWG 3 的头部保护、随机尾部、内容填充和中继路径也支持 | 和 amneziawg-go 3.1 的互通测试通过 |
 
 另外有两处和协议无关的改动：
@@ -368,11 +368,11 @@ AmneziaWG 是伪装过的 WireGuard：密钥、握手和加密都不变，只是
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` 是 Juicity、TrustTunnel 的 HTTP/3 和 XHTTP 的 HTTP/3 所需要的；`with_utls` 是 REALITY 和 TLS 指纹所需要的。
-- 两个 `-X` 分别写入所基于的 sing-box 版本（`nextbox/UPSTREAM`）和 NextBox-core 自己的版本（`nextbox/VERSION`）。
+- 两个 `-X` 分别写入所基于的 sing-box 版本（`nextbox/UPSTREAM`）和 NextBox-core 自己的版本（`nextbox/VERSION`）；后者由命令里的 `$(cat nextbox/VERSION)` 直接从文件读出，Git Bash 和 PowerShell 都认这个写法。
 - 模块路径仍然是 `github.com/sagernet/sing-box`，这样导入的源码不用改动。
 - Windows 上的 TUN 需要 `wintun.dll` 放在程序旁边（sing-box 1.15.0-beta.7 起不再内置在程序里，并且会核对它的校验值）：
   `go run ./cmd/internal/stage_wintun amd64 <输出目录>` 会把它和它的许可文件放过去。

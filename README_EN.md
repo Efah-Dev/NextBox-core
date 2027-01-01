@@ -40,7 +40,7 @@ v1.15.0-beta.7 and is changed only for what NextBox needs; the configuration for
 | Lookups that may fail | Option `ignore_failure` of the route action `resolve` | When the lookup before routing fails, the connection goes on by its name and the outbound resolves it; a DNS server that does not answer is left alone for a while | End-to-end tests with the built core pass (NextBox's tests) |
 | Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
 | Ping for HTTPS proxies | `keep_alive_period` and `idle_timeout` of the HTTP outbound | An HTTP proxy over TLS carries every connection on one HTTP/2 connection; it is now pinged after 15 seconds of silence and replaced when no answer comes within 10. A negative `keep_alive_period` turns the ping off | Stall tests with the built core pass: back after 25 seconds, never with the ping off |
-| Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay | Stall tests with the built core pass |
+| Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay. With `&outbound=<tag>` as well, only that outbound is reset: only the connections through it are closed, only it drops its old connections | Stall tests with the built core pass |
 | AmneziaWG | `amnezia` of the WireGuard endpoint | Makes a WireGuard endpoint send and receive as [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) does: other numbers for the message types (H1–H4), random bytes in front of the messages (S1–S4), junk and signature packets before a handshake (Jc, I1–I5); header protection, random trailers, content padding and a relay's path of AmneziaWG 3 as well | Interop tests against amneziawg-go 3.1 pass |
 
 Two changes that are not about protocols:
@@ -418,13 +418,14 @@ same on both sides.
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=1.0.4 -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` is what Juicity, TrustTunnel over HTTP/3 and XHTTP over HTTP/3 need; `with_utls` is
   what REALITY and TLS fingerprints need.
 - The two `-X` values are the sing-box version it is based on (`nextbox/UPSTREAM`) and
-  NextBox-core's own version (`nextbox/VERSION`).
+  NextBox-core's own version (`nextbox/VERSION`); the command reads the latter from the file with
+  `$(cat nextbox/VERSION)`, which Git Bash and PowerShell both expand.
 - The module path is still `github.com/sagernet/sing-box`, so that the imported source stays as
   it is.
 - On Windows the TUN needs `wintun.dll` next to the program (since sing-box 1.15.0-beta.7 it is no longer

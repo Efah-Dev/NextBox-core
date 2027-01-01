@@ -707,7 +707,10 @@ func (c *Client) backgroundRefreshDNS(transport adapter.DNSTransport, key dnsCac
 		ctx := adapter.ContextWithDNSTransportTag(c.ctx, transport.Tag())
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
-		response, err := c.exchangeToTransport(ctx, transport, message)
+		// NextBox: as a query that waits for its answer does. A server that is
+		// down would else keep its stale answers for as long as they are
+		// served, while its backup has the new ones.
+		response, err := c.exchangeWithBackup(ctx, transport, message, options)
 		if err != nil {
 			if c.logger != nil {
 				c.logger.DebugContext(ctx, "optimistic refresh failed for ", FqdnToDomain(key.Name), ": ", err)

@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	C "github.com/sagernet/sing-box/constant"
@@ -33,11 +34,15 @@ type udpMultiplexer struct {
 	open    func(ctx context.Context) (net.Conn, error)
 	resolve func(ctx context.Context, domain string) (netip.Addr, error)
 
-	access   sync.Mutex
-	stream   net.Conn
-	opening  chan struct{} // closed when the stream being opened is there or failed
-	conns    map[uint16]*packetConn
-	nextPort uint16
+	access  sync.Mutex
+	stream  net.Conn
+	opening chan struct{} // closed when the stream being opened is there or failed
+	// generation is raised whenever the stream is given up on purpose (a
+	// reset, the last connection gone). A stream whose opening began before
+	// that belongs to what was given up, and nobody else would close it.
+	generation uint64
+	conns      map[uint16]*packetConn
+	nextPort   uint16
 
 	writeAccess sync.Mutex
 }
@@ -94,6 +99,7 @@ func (m *udpMultiplexer) connected(ctx context.Context) (net.Conn, error) {
 		if opening == nil {
 			opening = make(chan struct{})
 			m.opening = opening
+			generation := m.generation
 			m.access.Unlock()
 			// The stream is everyone's: it is opened with a time limit of
 			// its own, not with the one of whoever sent the first packet.
@@ -102,7 +108,12 @@ func (m *udpMultiplexer) connected(ctx context.Context) (net.Conn, error) {
 			cancel()
 			m.access.Lock()
 			m.opening = nil
-			if err == nil {
+			// reset() and remove() found no stream to close while this one
+			// was on its way: kept, it would stay open with nobody using it,
+			// or carry packets on a connection that was given up.
+			stale := err == nil && m.generation != generation
+			wanted := len(m.conns) > 0
+			if err == nil && !stale {
 				m.stream = stream
 				go m.receive(stream)
 			}
@@ -111,7 +122,19 @@ func (m *udpMultiplexer) connected(ctx context.Context) (net.Conn, error) {
 			if err != nil {
 				return nil, err
 			}
-			return stream, nil
+			if !stale {
+				return stream, nil
+			}
+			stream.Close()
+			if !wanted {
+				// the sender's own connection was the last, and is closed
+				return nil, net.ErrClosed
+			}
+			if ctx.Err() != nil {
+				return nil, context.Cause(ctx)
+			}
+			// after a reset the connections are still there: the next stream
+			continue
 		}
 		m.access.Unlock()
 		select {
@@ -123,23 +146,62 @@ func (m *udpMultiplexer) connected(ctx context.Context) (net.Conn, error) {
 }
 
 func (m *udpMultiplexer) send(ctx context.Context, source netip.AddrPort, destination netip.AddrPort, application string, payload []byte) error {
-	stream, err := m.connected(ctx)
-	if err != nil {
-		return err
-	}
 	packet := buf.NewSize(4 + outgoingHeaderLen + len(application) + len(payload))
 	defer packet.Release()
-	err = writeOutgoingPacket(packet, source, destination, application, payload)
+	err := writeOutgoingPacket(packet, source, destination, application, payload)
 	if err != nil {
 		return err
 	}
-	m.writeAccess.Lock()
-	_, err = stream.Write(packet.Bytes())
-	m.writeAccess.Unlock()
-	if err != nil {
-		m.lost(stream)
+	// ctx ends at the earlier of the connection's write deadline and the
+	// time a packet may take at all (see WritePacket).
+	deadline, _ := ctx.Deadline()
+	for {
+		stream, err := m.connected(ctx)
+		if err != nil {
+			return err
+		}
+		m.writeAccess.Lock()
+		if ctx.Err() != nil {
+			// Nothing of this packet is on the stream: the stream stays.
+			m.writeAccess.Unlock()
+			if ctx.Err() == context.DeadlineExceeded {
+				return os.ErrDeadlineExceeded
+			}
+			return context.Cause(ctx)
+		}
+		// Without a limit a write the endpoint does not take (flow control)
+		// keeps writeAccess, and with it every other connection, until the
+		// session notices that the endpoint is gone.
+		if !m.limitWrite(stream, deadline) {
+			// While this packet waited for its turn the stream was lost (a
+			// write before it timed out, for one): it goes on the next one.
+			m.writeAccess.Unlock()
+			continue
+		}
+		_, err = stream.Write(packet.Bytes())
+		if err != nil {
+			// Also after a write that ran out of time: half of the packet may
+			// be on the stream, and what follows it could not be told apart.
+			// Before the next packet gets its turn, which would go on it.
+			m.lost(stream)
+		}
+		m.writeAccess.Unlock()
+		return err
 	}
-	return err
+}
+
+// limitWrite sets the write deadline of the stream if it is still the one in
+// use. Both under access: a stream is taken out of use before it is closed,
+// and closing an HTTP/3 stream ends a waiting write by a deadline of its own,
+// which a deadline set after it would undo.
+func (m *udpMultiplexer) limitWrite(stream net.Conn, deadline time.Time) bool {
+	m.access.Lock()
+	defer m.access.Unlock()
+	if m.stream != stream {
+		return false
+	}
+	stream.SetWriteDeadline(deadline)
+	return true
 }
 
 // receive hands the endpoint's packets to the connections they are for.
@@ -180,6 +242,7 @@ func (m *udpMultiplexer) reset() {
 	m.access.Lock()
 	stream := m.stream
 	m.stream = nil
+	m.generation++
 	m.access.Unlock()
 	if stream != nil {
 		stream.Close()
@@ -194,6 +257,7 @@ func (m *udpMultiplexer) remove(conn *packetConn) {
 		// nothing to carry any more
 		idle = m.stream
 		m.stream = nil
+		m.generation++
 	}
 	m.access.Unlock()
 	if idle != nil {
@@ -217,6 +281,8 @@ type packetConn struct {
 	done         chan struct{}
 	closeOnce    sync.Once
 	readDeadline pipe.Deadline
+	// nil or the zero time: a packet has the time WritePacket gives it
+	writeDeadline atomic.Pointer[time.Time]
 
 	// The packets carry addresses only. A destination given by name is
 	// looked up once, and what comes back from that address is said to come
@@ -263,8 +329,15 @@ func (c *packetConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) er
 		return net.ErrClosed
 	default:
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), C.TCPTimeout)
+	deadline := time.Now().Add(C.TCPTimeout)
+	if writeDeadline := c.writeDeadline.Load(); writeDeadline != nil && !writeDeadline.IsZero() && writeDeadline.Before(deadline) {
+		deadline = *writeDeadline
+	}
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
+	if ctx.Err() != nil {
+		return os.ErrDeadlineExceeded
+	}
 	destination = destination.Unwrap()
 	address := destination.Addr
 	if destination.IsFqdn() {
@@ -280,6 +353,12 @@ func (c *packetConn) WritePacket(buffer *buf.Buffer, destination M.Socksaddr) er
 func (c *packetConn) lookup(ctx context.Context, destination M.Socksaddr) (netip.Addr, error) {
 	c.nameAccess.Lock()
 	address, known := c.addresses[destination.Fqdn]
+	if known {
+		// The answers are told by address and port: a second port of a name
+		// that is known already needs its entry too, or what comes back from
+		// it is said to come from the address.
+		c.names[netip.AddrPortFrom(address, destination.Port)] = destination.Fqdn
+	}
 	c.nameAccess.Unlock()
 	if known {
 		return address, nil
@@ -342,6 +421,7 @@ func (c *packetConn) RemoteAddr() net.Addr {
 
 func (c *packetConn) SetDeadline(t time.Time) error {
 	c.readDeadline.Set(t)
+	c.writeDeadline.Store(&t)
 	return nil
 }
 
@@ -351,5 +431,6 @@ func (c *packetConn) SetReadDeadline(t time.Time) error {
 }
 
 func (c *packetConn) SetWriteDeadline(t time.Time) error {
+	c.writeDeadline.Store(&t)
 	return nil
 }
