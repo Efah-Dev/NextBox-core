@@ -54,7 +54,7 @@ func TestResetProxied(t *testing.T) {
 	}
 	proxy := &fakeOutbound{kind: C.TypeHTTP}
 	direct := &fakeOutbound{kind: C.TypeDirect}
-	closed := manager.ResetProxied(context.Background(), []adapter.Outbound{proxy, direct}, nil)
+	closed := manager.ResetProxied(context.Background(), []adapter.Outbound{proxy, direct})
 	if closed != 2 {
 		t.Fatalf("closed %d connections, want 2", closed)
 	}
@@ -70,17 +70,6 @@ func TestResetProxied(t *testing.T) {
 		t.Errorf("the direct outbound was told %d times, want 0", direct.updated)
 	}
 }
-
-// fakeEndpoint is an endpoint as far as a reset looks at it.
-type fakeEndpoint struct {
-	adapter.Endpoint
-	tag     string
-	updated int
-}
-
-func (e *fakeEndpoint) Type() string                     { return C.TypeWireGuard }
-func (e *fakeEndpoint) Tag() string                      { return e.tag }
-func (e *fakeEndpoint) InterfaceUpdated(context.Context) { e.updated++ }
 
 func TestResetOutbound(t *testing.T) {
 	type tracked struct {
@@ -125,13 +114,14 @@ func TestResetOutbound(t *testing.T) {
 			{kind: C.TypeURLTest, tag: "auto"},
 			{kind: C.TypeSelector, tag: "proxy"},
 			{kind: C.TypeDirect, tag: "direct"},
+			// an endpoint: one of the outbounds since sing-box 1.15.0-beta.8
+			{kind: C.TypeWireGuard, tag: "tunnel"},
 		}
-		endpoint := &fakeEndpoint{tag: "tunnel"}
 		var all []adapter.Outbound
 		for _, outbound := range outbounds {
 			all = append(all, outbound)
 		}
-		closed := manager.ResetOutbound(context.Background(), test.tag, all, []adapter.Endpoint{endpoint})
+		closed := manager.ResetOutbound(context.Background(), test.tag, all)
 		var want int
 		for i, tracker := range trackers {
 			if test.closed[i] {
@@ -144,7 +134,7 @@ func TestResetOutbound(t *testing.T) {
 		if closed != want {
 			t.Errorf("reset of %q: %d connections reported closed, want %d", test.tag, closed, want)
 		}
-		told := map[string]int{endpoint.tag: endpoint.updated}
+		told := map[string]int{}
 		for _, outbound := range outbounds {
 			told[outbound.tag] = outbound.updated
 		}

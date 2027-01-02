@@ -160,6 +160,10 @@ func urlTest(ctx context.Context, link string, detour N.Dialer) (t uint16, err e
 		return
 	}
 	resp.Body.Close()
+	err = checkStatus(resp) // NextBox: a 5xx is not a working outbound
+	if err != nil {
+		return
+	}
 	t = uint16(time.Since(start) / time.Millisecond)
 	return
 }

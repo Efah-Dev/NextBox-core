@@ -182,9 +182,9 @@ func closeAllConnections(ctx context.Context, network adapter.NetworkManager, tr
 		if query.Get("scope") == "proxy" {
 			var closed int
 			if query.Has("outbound") {
-				closed = trafficManager.ResetOutbound(ctx, query.Get("outbound"), server.outbound.Outbounds(), server.endpoint.Endpoints())
+				closed = trafficManager.ResetOutbound(ctx, query.Get("outbound"), server.outbound.Outbounds())
 			} else {
-				closed = trafficManager.ResetProxied(ctx, server.outbound.Outbounds(), server.endpoint.Endpoints())
+				closed = trafficManager.ResetProxied(ctx, server.outbound.Outbounds())
 			}
 			render.JSON(w, r, render.M{"closed": closed})
 			return

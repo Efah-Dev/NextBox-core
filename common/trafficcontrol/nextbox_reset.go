@@ -26,7 +26,10 @@ func IsProxyType(outboundType string) bool {
 // every proxy outbound and every endpoint drop the connections it keeps open
 // to its server, as it does when the machine moves to another network. The
 // direct connections stay. It returns the number of connections closed.
-func (m *Manager) ResetProxied(ctx context.Context, outbounds []adapter.Outbound, endpoints []adapter.Endpoint) int {
+//
+// (outbounds are the outbound manager's: since sing-box 1.15.0-beta.8 the
+// endpoints are among them.)
+func (m *Manager) ResetProxied(ctx context.Context, outbounds []adapter.Outbound) int {
 	var closed int
 	m.connections.Range(func(_ uuid.UUID, tracker Tracker) bool {
 		if IsProxyType(tracker.Metadata().OutboundType) {
@@ -43,11 +46,6 @@ func (m *Manager) ResetProxied(ctx context.Context, outbounds []adapter.Outbound
 			listener.InterfaceUpdated(ctx)
 		}
 	}
-	for _, endpoint := range endpoints {
-		if listener, isListener := endpoint.(adapter.InterfaceUpdateListener); isListener {
-			listener.InterfaceUpdated(ctx)
-		}
-	}
 	return closed
 }
 
@@ -58,7 +56,7 @@ func (m *Manager) ResetProxied(ctx context.Context, outbounds []adapter.Outbound
 // connections it keeps open to its server. The other nodes' connections stay,
 // which is the point: one node that stalls is not a reason to cut the rest.
 // A tag that nothing has closes nothing.
-func (m *Manager) ResetOutbound(ctx context.Context, tag string, outbounds []adapter.Outbound, endpoints []adapter.Endpoint) int {
+func (m *Manager) ResetOutbound(ctx context.Context, tag string, outbounds []adapter.Outbound) int {
 	var closed int
 	m.connections.Range(func(_ uuid.UUID, tracker Tracker) bool {
 		metadata := tracker.Metadata()
@@ -73,14 +71,6 @@ func (m *Manager) ResetOutbound(ctx context.Context, tag string, outbounds []ada
 			continue
 		}
 		if listener, isListener := outbound.(adapter.InterfaceUpdateListener); isListener {
-			listener.InterfaceUpdated(ctx)
-		}
-	}
-	for _, endpoint := range endpoints {
-		if endpoint.Tag() != tag {
-			continue
-		}
-		if listener, isListener := endpoint.(adapter.InterfaceUpdateListener); isListener {
 			listener.InterfaceUpdated(ctx)
 		}
 	}

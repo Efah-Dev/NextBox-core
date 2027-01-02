@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.6-f472b6" alt="NextBox-core version">
-  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.7-5B6678" alt="Based on sing-box 1.15.0-beta.7">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.7-f472b6" alt="NextBox-core version">
+  <img src="https://img.shields.io/badge/based%20on-sing--box%201.15.0--beta.8-5B6678" alt="Based on sing-box 1.15.0-beta.8">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
 </p>
@@ -22,7 +22,7 @@
 NextBox-core is the proxy core [NextBox](https://github.com/Efah-Dev/NextBox) uses from version 3.0 on.
 It is a modified version of [sing-box](https://github.com/SagerNet/sing-box), the universal proxy
 platform by nekohasekai and the sing-box contributors. Its source was imported from sing-box
-v1.15.0-beta.7 and is changed only for what NextBox needs; the configuration format is sing-box's.
+v1.15.0-beta.8 and is changed only for what NextBox needs; the configuration format is sing-box's.
 
 > **NextBox-core is not sing-box.** It is not affiliated with, endorsed by or supported by the
 > sing-box project. Please report problems with NextBox-core in this repository, not there.
@@ -41,6 +41,7 @@ v1.15.0-beta.7 and is changed only for what NextBox needs; the configuration for
 | Backup DNS servers | `backup` in the DNS options | When a DNS server gives no answer, the same query is sent to the server named as its backup | End-to-end tests with the built core pass (NextBox's tests) |
 | Ping for HTTPS proxies | `keep_alive_period` and `idle_timeout` of the HTTP outbound | An HTTP proxy over TLS carries every connection on one HTTP/2 connection; it is now pinged after 15 seconds of silence and replaced when no answer comes within 10. A negative `keep_alive_period` turns the ping off | Stall tests with the built core pass: back after 25 seconds, never with the ping off |
 | Reset of proxied connections only | Clash API `DELETE /connections?scope=proxy` | Closes the connections that leave through a proxy and has the outbounds drop the connections they keep to their servers; direct connections stay. With `&outbound=<tag>` as well, only that outbound is reset: only the connections through it are closed, only it drops its old connections | Stall tests with the built core pass |
+| URL test reads the status | nothing to configure | A test address that answers 5xx (502, 503 and the like) is a failed test; before, any answer counted, and an automatic group took such a node for usable | Unit test passes |
 | AmneziaWG | `amnezia` of the WireGuard endpoint | Makes a WireGuard endpoint send and receive as [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) does: other numbers for the message types (H1–H4), random bytes in front of the messages (S1–S4), junk and signature packets before a handshake (Jc, I1–I5); header protection, random trailers, content padding and a relay's path of AmneziaWG 3 as well | Interop tests against amneziawg-go 3.1 pass |
 
 Two changes that are not about protocols:
@@ -418,7 +419,7 @@ same on both sides.
 The Go version named in `go.mod` is needed. NextBox for Windows is built with these tags:
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0,grpcnotrace" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.8 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` is what Juicity, TrustTunnel over HTTP/3 and XHTTP over HTTP/3 need; `with_utls` is
@@ -435,7 +436,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 The program built this way reports:
 
 ```
-NextBox-core version 1.0.6 (sing-box 1.15.0-beta.7)
+NextBox-core version 1.0.7 (sing-box 1.15.0-beta.8)
 ```
 
 ## Credits

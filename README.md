@@ -9,8 +9,8 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/NextBox--core-1.0.6-f472b6" alt="NextBox-core 版本">
-  <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.7-5B6678" alt="基于 sing-box 1.15.0-beta.7">
+  <img src="https://img.shields.io/badge/NextBox--core-1.0.7-f472b6" alt="NextBox-core 版本">
+  <img src="https://img.shields.io/badge/基于-sing--box%201.15.0--beta.8-5B6678" alt="基于 sing-box 1.15.0-beta.8">
   <img src="https://img.shields.io/badge/Go-1.26-00ADD8?logo=go&logoColor=white" alt="Go">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPL--3.0-blue" alt="License"></a>
 </p>
@@ -20,7 +20,7 @@
 </p>
 
 NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始使用的代理内核。
-它是 [sing-box](https://github.com/SagerNet/sing-box) 的修改版：源码导入自 sing-box v1.15.0-beta.7，
+它是 [sing-box](https://github.com/SagerNet/sing-box) 的修改版：源码导入自 sing-box v1.15.0-beta.8，
 只改动 NextBox 需要的部分，配置格式和 sing-box 完全一样。sing-box 是 nekohasekai 和 sing-box
 贡献者们开发的通用代理平台。
 
@@ -41,6 +41,7 @@ NextBox-core 是 [NextBox](https://github.com/Efah-Dev/NextBox) 从 3.0 开始�
 | 备用 DNS 服务器 | DNS 选项里的 `backup` | 一个 DNS 服务器没有回答时，同一个查询改问为它指定的备用服务器 | 用编译出的内核做端到端测试通过（NextBox 的测试） |
 | HTTPS 代理的心跳 | HTTP 出站的 `keep_alive_period`、`idle_timeout` | 走 TLS 的 HTTP 代理把所有连接合并在一条 HTTP/2 连接上；现在默认每空闲 15 秒探测一次，10 秒没有回应就换一条新连接。`keep_alive_period` 写负值可关闭 | 用编译出的内核做断流测试通过：25 秒恢复，关闭后不恢复 |
 | 只重置代理连接 | Clash API `DELETE /connections?scope=proxy` | 关闭经过代理的连接，并让各出站丢掉到服务器的旧连接；直连的连接不受影响。再加上 `&outbound=<标签>` 就只重置这一个出站：只关经过它的连接，只让它丢掉旧连接 | 用编译出的内核做断流测试通过 |
+| 测速看状态码 | 不用配置 | 测试地址回答 5xx（502、503 之类）算测速失败；原来只要有回答就算通，自动选择的分组会把这样的节点当成可用 | 单元测试通过 |
 | AmneziaWG | WireGuard 端点的 `amnezia` | 让 WireGuard 端点按 [AmneziaWG](https://github.com/amnezia-vpn/amneziawg-go) 的方式收发：消息类型换成别的数字（H1–H4），消息前加随机字节（S1–S4），握手前先发垃圾包和特征包（Jc、I1–I5）；AmneziaWG 3 的头部保护、随机尾部、内容填充和中继路径也支持 | 和 amneziawg-go 3.1 的互通测试通过 |
 
 另外有两处和协议无关的改动：
@@ -368,7 +369,7 @@ AmneziaWG 是伪装过的 WireGuard：密钥、握手和加密都不变，只是
 需要 `go.mod` 里写明的 Go 版本。NextBox for Windows 用的是下面这组构建标签：
 
 ```
-go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.7 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
+go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clash_api,with_naive_outbound,with_openvpn,with_purego,badlinkname,tfogo_checklinkname0,grpcnotrace" -ldflags "-X github.com/sagernet/sing-box/constant.Version=1.15.0-beta.8 -X github.com/sagernet/sing-box/constant.NextBoxVersion=$(cat nextbox/VERSION) -X runtime.godebugDefault=multipathtcp=0,tlssha1=1 -checklinkname=0 -s -w" ./cmd/sing-box
 ```
 
 - `with_quic` 是 Juicity、TrustTunnel 的 HTTP/3 和 XHTTP 的 HTTP/3 所需要的；`with_utls` 是 REALITY 和 TLS 指纹所需要的。
@@ -380,7 +381,7 @@ go build -trimpath -tags "with_quic,with_dhcp,with_wireguard,with_utls,with_clas
 构建出来的程序会这样报告版本：
 
 ```
-NextBox-core version 1.0.6 (sing-box 1.15.0-beta.7)
+NextBox-core version 1.0.7 (sing-box 1.15.0-beta.8)
 ```
 
 ## 致谢

@@ -42,12 +42,6 @@ type resetTestOutbounds struct {
 
 func (m resetTestOutbounds) Outbounds() []adapter.Outbound { return m.outbounds }
 
-type resetTestEndpoints struct {
-	adapter.EndpointManager
-}
-
-func (m resetTestEndpoints) Endpoints() []adapter.Endpoint { return nil }
-
 // DELETE /connections?scope=proxy, with and without outbound=<tag>, on
 // connections tracked the way the router hands them over.
 func TestResetConnectionsOfOneOutbound(t *testing.T) {
@@ -96,7 +90,6 @@ func TestResetConnectionsOfOneOutbound(t *testing.T) {
 		}
 		server := &Server{
 			outbound: resetTestOutbounds{outbounds: []adapter.Outbound{nodeA, nodeB, nodeNamed, auto, proxy, direct}},
-			endpoint: resetTestEndpoints{},
 		}
 
 		recorder := httptest.NewRecorder()
